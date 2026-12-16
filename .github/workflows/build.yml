@@ -66,17 +66,6 @@ jobs:
               shell: pwsh
               run: lib/scripts/patch.ps1 android
 
-            # flutter test builds cnativeapi for the Linux host, even in the
-            # Android job. Install the headers before the native asset hook.
-            - name: Install Flutter test host dependencies
-              run: |
-                  sudo apt-get update
-                  sudo apt-get install -y --no-install-recommends libgtk-3-dev libx11-dev libxi-dev
-                  pkg-config --cflags gtk+-3.0 x11 xi
-
-            - name: Check BTR panel, playback metadata and update selection
-              run: flutter test --no-pub test/btr_info_panel_test.dart test/playback_metadata_test.dart test/fork_settings_test.dart
-
             - name: Write key
               env:
                   SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}

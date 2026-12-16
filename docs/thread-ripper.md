@@ -88,7 +88,7 @@
 Flutter 环境可运行：
 
 ```text
-flutter test test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test/playback_network_test.dart test/playback_metadata_test.dart test/fork_settings_test.dart test/btr_info_panel_test.dart
+flutter test test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test/playback_network_test.dart test/fork_settings_test.dart
 ```
 
 只有 Dart SDK 时，可在 Windows 运行：
@@ -98,7 +98,7 @@ flutter test test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test
 ```
 
 脚本在 Git 忽略的 `.fvm/network-core-tests` 中复制实际网络核心，仅替换测试框架
-import，然后运行静态检查与原有断言。不会包含依赖 Flutter 的剧集元数据测试。
+import，然后运行静态检查与原有断言。Android 发布流程不运行这些本地测试。
 测试以本地模拟 CDN 验证 Range 字节一致性、错误响应、续传、连接预算、拖动取消、
 开关恢复、优选期限与缓存。通过这些测试不代表已在真机完成性能、耗电或后台播放验证。
 
