@@ -7,6 +7,7 @@ import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/release_asset.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:device_info_plus/device_info_plus.dart';
@@ -44,32 +45,23 @@ abstract final class Update {
       }
       // /latest returns the official release; reject unexpected preview data.
       final data = res.data as Map;
+      final assets = data['assets'];
+      final apk = Platform.isAndroid && assets is List
+          ? latestArm64Apk(assets)
+          : null;
       if (data['draft'] != false ||
           data['prerelease'] != false ||
-          data['assets'] is! List ||
-          (Platform.isAndroid &&
-              !(data['assets'] as List).any(
-                (asset) => (asset['name'] as String).endsWith('_arm64-v8a.apk'),
-              ))) {
+          assets is! List ||
+          (Platform.isAndroid && apk == null)) {
         if (!isAuto) SmartDialog.showToast('暂无可用的正式版本');
         return;
       }
-      int? latestCode;
-      for (final asset in data['assets'] as List) {
-        final match = RegExp(r'\+(\d+)_arm64-v8a\.apk$')
-            .firstMatch(asset['name'] as String);
-        if (match != null) {
-          latestCode = int.parse(match.group(1)!);
-          break;
-        }
-      }
-      final latestTime =
-          DateTime.parse(data['published_at'] ?? data['created_at'])
-              .millisecondsSinceEpoch ~/
-          1000;
-      final isLatest = latestCode != null && Platform.isAndroid
-          ? BuildConfig.versionCode >= latestCode
-          : BuildConfig.buildTime >= latestTime;
+      final isLatest = apk != null
+          ? BuildConfig.versionCode >= apk.versionCode
+          : BuildConfig.buildTime >=
+                DateTime.parse(data['published_at'] ?? data['created_at'])
+                        .millisecondsSinceEpoch ~/
+                    1000;
       if (isLatest) {
         if (!isAuto) {
           SmartDialog.showToast('已是最新版本');
@@ -80,7 +72,7 @@ abstract final class Update {
           builder: (context) {
             final colorScheme = ColorScheme.of(context);
             Widget downloadBtn(String text, {String? ext}) => TextButton(
-              onPressed: () => onDownload(data, ext: ext),
+              onPressed: () => onDownload(data, ext: ext, apk: apk),
               child: Text(text),
             );
             return AlertDialog(
@@ -150,7 +142,11 @@ abstract final class Update {
   }
 
   // 下载 fork Release 中适用于当前系统的安装包。
-  static Future<void> onDownload(Map data, {String? ext}) async {
+  static Future<void> onDownload(
+    Map data, {
+    String? ext,
+    AndroidReleaseAsset? apk,
+  }) async {
     SmartDialog.dismiss();
     try {
       void download(String plat) {
@@ -167,7 +163,11 @@ abstract final class Update {
 
       if (Platform.isAndroid) {
         final androidInfo = await DeviceInfoPlugin().androidInfo;
-        download(androidInfo.supportedAbis.first);
+        if (apk != null && androidInfo.supportedAbis.contains('arm64-v8a')) {
+          PageUtils.launchURL(apk.url);
+        } else {
+          PageUtils.launchURL(Constants.latestReleaseUrl);
+        }
       } else {
         download(Platform.operatingSystem);
       }

@@ -741,10 +741,10 @@ class VideoDetailController extends GetxController
     final dash = isFileSource ? null : data.dash;
     final acceleratedDash =
         dash != null &&
-        (videoType != VideoType.pgc ||
-            (Pref.threadRipperEpisodeEnabled &&
-                !data.isDrm &&
-                !data.isPreview)) &&
+        data.canAccelerate(
+          isUgc: isUgc,
+          episodesEnabled: Pref.threadRipperEpisodeEnabled,
+        ) &&
         videoUrl == VideoUtils.getCdnUrl(firstVideo.playUrls);
     final audioItem = dash?.audio
         ?.where(
@@ -789,8 +789,10 @@ class VideoDetailController extends GetxController
       pgcType: isUgc ? null : pgcType,
       videoType: videoType,
       onInit: () {
-        videoState.value = true;
-        setSubtitle(vttSubtitlesIndex.value);
+        if (!isClosed) videoState.value = true;
+      },
+      restoreSubtitles: () {
+        if (!isClosed) setSubtitle(vttSubtitlesIndex.value);
       },
       width: firstVideo.width,
       height: firstVideo.height,
@@ -864,6 +866,8 @@ class VideoDetailController extends GetxController
     if (quality == -1) return;
     final result = await _getVideoUrl(quality);
     if (result case Success(:final response)) {
+      data.isDrm = data.isDrm || response.isDrm;
+      data.isPreview = data.isPreview || response.isPreview;
       data.dash!.video!.merge(response.dash?.video);
     }
   }

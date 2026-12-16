@@ -86,7 +86,7 @@ List<SettingsModel> get videoSettings => [
   ),
   SwitchModel(
     title: 'BTR 剧集加速',
-    subtitle: '对番剧等 DASH 视频启用加速，受保护或试看内容保持直连；下次加载生效',
+    subtitle: '对番剧、课程等 DASH 视频启用加速，受保护或试看内容保持直连；下次加载生效',
     leading: const Icon(Icons.movie_outlined),
     setKey: SettingBoxKey.threadRipperEpisodeEnabled,
     defaultVal: true,

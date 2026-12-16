@@ -19,6 +19,8 @@ class DirectCdnSelector {
   final _cache = <String, ({String authority, DateTime at})>{};
   HttpClient? _client;
   int _generation = 0;
+  // The player (and its selector) is recreated when leaving the video page.
+  static int _nextCandidate = 0;
 
   void cancel() {
     _generation++;
@@ -35,18 +37,30 @@ class DirectCdnSelector {
     cancel();
     final generation = _generation;
     final distinctHosts = <String>{};
-    final urls = candidates
+    final pool = candidates
         .map(Uri.parse)
         .where((u) => distinctHosts.add(u.authority))
-        .take(4)
         .toList();
-    if (urls.isEmpty) return fallback;
+    if (pool.isEmpty) return fallback;
     _cache.removeWhere((_, v) => _now().difference(v.at) >= cacheTtl);
-    final key = urls.map((u) => '${u.authority}${u.path}').join('|');
+    final key = pool.map((u) => '${u.authority}${u.path}').join('|');
     final cached = _cache[key];
     if (cached != null) {
       // Use the current signature, never a cached signed URL.
-      return urls.firstWhere((u) => u.authority == cached.authority).toString();
+      return pool.firstWhere((u) => u.authority == cached.authority).toString();
+    }
+
+    // Keep the saved CDN in the sample and rotate the other three slots
+    // on cache misses so the tail of a region's list also gets measured.
+    final urls = pool.length <= 4
+        ? pool
+        : [
+            pool.first,
+            for (var i = 0; i < 3; i++)
+              pool[1 + (_nextCandidate + i) % (pool.length - 1)],
+          ];
+    if (pool.length > 4) {
+      _nextCandidate = (_nextCandidate + 3) % (pool.length - 1);
     }
 
     final client = HttpClient()

@@ -299,7 +299,8 @@ abstract final class VideoHttp {
             final result = res.data['data'];
             final videoInfo = result['video_info'];
             if (videoInfo != null) {
-              data = PlayUrlModel.fromJson(videoInfo);
+              data = PlayUrlModel.fromJson(videoInfo)
+                ..includeRestrictions(result);
               final progress = result['watch_progress'];
               if (progress != null) {
                 data.lastPlayTime =
@@ -307,7 +308,7 @@ abstract final class VideoHttp {
                     progress['current_progress'];
               }
             } else if (result['arc']?['is_drm'] == true) {
-              return await videoUrl(
+              final retry = await videoUrl(
                 avid: avid,
                 bvid: bvid,
                 cid: cid,
@@ -320,6 +321,8 @@ abstract final class VideoHttp {
                 voiceBalance: voiceBalance,
                 fallback: true,
               );
+              retry.dataOrNull?.includeRestrictions(result);
+              return retry;
             } else {
               final reason = result['not_playable_reason'];
               if (reason != null) {
@@ -332,6 +335,7 @@ abstract final class VideoHttp {
           case .pgc:
             final result = res.data['result'];
             data = PlayUrlModel.fromJson(result['video_info'])
+              ..includeRestrictions(result)
               ..lastPlayTime =
                   result['play_view_business_info']?['user_status']?['watch_progress']?['current_watch_progress'];
 

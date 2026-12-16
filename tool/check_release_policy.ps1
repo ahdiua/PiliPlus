@@ -53,6 +53,15 @@ function gh {
         return $env:TEST_READY
     }
     if ($line.StartsWith("api --paginate repos/$env:GH_REPO/releases ")) {
+        if ($env:RELEASE_INPUT_TAG) {
+            if (-not $line.Contains('any(.assets[]; .state == "uploaded" and .size > 0 and (.name | endswith("_arm64-v8a.apk")))')) {
+                throw 'Missing uploaded APK filter'
+            }
+            if ($env:API_ERROR) {
+                $global:LASTEXITCODE = 1; return "gh: fixture error (HTTP $env:API_ERROR)"
+            }
+            return $env:TEST_PUBLISHED -split ','
+        }
         if (-not $line.Contains('select(.prerelease == true and .draft == false) | .tag_name')) {
             throw 'Missing prerelease filter'
         }
@@ -140,6 +149,7 @@ function Invoke-ReleaseScript([string]$Script, [hashtable]$Environment = @{}) {
         GITHUB_OUTPUT = $f.Output; GITHUB_STEP_SUMMARY = $f.Summary; TEST_DELETED = $f.Deleted
         SYNC_SOURCE = $null; RELEASE_TAG = $null; RELEASE_INPUT_TAG = $null; RELEASE_PRERELEASE = $null
         GH_REPO = $null; CURRENT_PRE_RELEASE_TAG = $null; TEST_READY = $null; TEST_PRERELEASES = $null
+        TEST_PUBLISHED = $null
     }
     foreach ($key in $Environment.Keys) { $values[$key] = $Environment[$key] }
     $saved = @{}
@@ -176,8 +186,10 @@ function Invoke-ReleaseTag([string]$Tag) {
     Invoke-ReleaseScript 'release-tag.ps1' @{ RELEASE_TAG = $Tag }
 }
 
-function Invoke-Metadata([string]$Tag, [string]$Channel) {
-    Invoke-ReleaseScript 'release-metadata.ps1' @{ RELEASE_INPUT_TAG = $Tag; RELEASE_PRERELEASE = $Channel }
+function Invoke-Metadata([string]$Tag, [string]$Channel, [hashtable]$Environment = @{}) {
+    Invoke-ReleaseScript 'release-metadata.ps1' (@{
+        GH_REPO = 'ahdiua/PiliPlus'; RELEASE_INPUT_TAG = $Tag; RELEASE_PRERELEASE = $Channel
+    } + $Environment)
 }
 
 function Invoke-Cleanup([string]$Ready, [string[]]$Prereleases) {
@@ -369,6 +381,18 @@ $tests['metadata rejects channel mismatch and wrong commit'] = {
     $result = Invoke-Metadata '2.1.6F.1' 'false'
     Assert-Failed $result
     Assert-Contains $result.Text 'does not point to the checked-out commit'
+}
+
+$tests['metadata prevents a second APK and fails closed on API errors'] = {
+    foreach ($tag in '2.1.6F.1', '2.1.6F.1-pre') {
+        Invoke-Git $f.Fork tag $tag | Out-Null
+        $channel = $tag.EndsWith('-pre') ? 'true' : 'false'
+        Assert-Succeeded (Invoke-Metadata $tag $channel @{ TEST_PUBLISHED = '2.1.6F' })
+        $result = Invoke-Metadata $tag $channel @{ TEST_PUBLISHED = "2.1.6F,$tag" }
+        Assert-Failed $result
+        Assert-Contains $result.Text 'already exists'
+        Assert-Failed (Invoke-Metadata $tag $channel @{ API_ERROR = '403' })
+    }
 }
 
 # Removing old prereleases

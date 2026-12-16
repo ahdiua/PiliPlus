@@ -33,4 +33,17 @@ if ($LASTEXITCODE -ne 0 -or $tagged -cne $commit) {
     Stop-Release 'Release tag does not point to the checked-out commit.'
 }
 
+# Check under the shared Android job lock, including on workflow reruns.
+# A failed upload with no usable APK can still be retried.
+if ([string]::IsNullOrEmpty($env:GH_REPO)) {
+    Stop-Release 'Repository is required.'
+}
+$published = gh api --paginate "repos/$env:GH_REPO/releases" --jq '.[] | select(any(.assets[]; .state == "uploaded" and .size > 0 and (.name | endswith("_arm64-v8a.apk")))) | .tag_name'
+if ($LASTEXITCODE -ne 0) {
+    Stop-Release 'Cannot check existing releases.'
+}
+if ($tag -cin @($published)) {
+    Stop-Release "An ARM64 APK already exists for $tag. Push a new tag instead."
+}
+
 Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tag=$tag", "name=$tag", "prerelease=$prerelease", "commit=$commit"

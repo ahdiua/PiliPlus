@@ -727,6 +727,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int? pgcType,
     VideoType? videoType,
     VoidCallback? onInit,
+    VoidCallback? restoreSubtitles,
     Volume? volume,
     bool autoFullScreenFlag = false,
     int? rotate,
@@ -735,10 +736,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     DateTime? playUrlFetchedAt,
     Future<void> Function(Duration position)? refreshPlayUrl,
   }) async {
+    final generation = ++_networkSettingsGeneration;
     try {
       _processing = true;
-      final generation = ++_networkSettingsGeneration;
-      _networkReloadPlaying = null;
+      _networkReloadState = null;
+      _restoreSubtitles = restoreSubtitles;
       this.isLive = isLive;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
@@ -771,14 +773,24 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         await pause(notify: false);
       }
 
-      if (_playerCount == 0) {
+      if (_playerCount == 0 || generation != _networkSettingsGeneration) {
         return;
       }
-      // 配置Player 音轨、字幕等等
-      await _createVideoController(dataSource, seekTo, volume, rotate);
-      // A setting change or a newer source may have replaced this load while
-      // its CDN probe/proxy was starting. Do not initialize that older source.
-      if (generation != _networkSettingsGeneration) return;
+      // Settings can change during a probe or player.open. Keep the original
+      // seek, autoplay and initialization callbacks until the latest open wins.
+      DataSource opening;
+      do {
+        opening = this.dataSource;
+        try {
+          await _createVideoController(opening, seekTo, volume, rotate);
+        } catch (_) {
+          // Closing the old proxy can also make the pending open fail.
+          if (identical(opening, this.dataSource)) rethrow;
+        }
+        if (generation != _networkSettingsGeneration) return;
+        if (identical(opening, this.dataSource)) await _configurePlayer();
+        if (generation != _networkSettingsGeneration) return;
+      } while (!identical(opening, this.dataSource));
 
       if (_playerCount == 0) {
         _removeListeners();
@@ -791,22 +803,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       updateDuration(duration ?? _videoPlayerController!.state.duration);
       position.value = buffered.value = seekTo?.inSeconds ?? 0;
 
+      _processing = false;
       dataStatus.value = .loaded;
 
       if (autoFullScreenFlag && autoEnterFullScreen) {
         triggerFullScreen(status: true);
       }
 
-      await _initializePlayer();
+      if (_autoPlay) playIfExists();
       onInit?.call();
+      restoreSubtitles?.call();
     } catch (err, stackTrace) {
+      if (generation != _networkSettingsGeneration) return;
       dataStatus.value = DataStatus.error;
       if (kDebugMode) {
         debugPrint(stackTrace.toString());
         debugPrint('plPlayer err:  $err');
       }
     } finally {
-      _processing = false;
+      if (generation == _networkSettingsGeneration) _processing = false;
     }
   }
 
@@ -816,7 +831,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   );
   int _networkGeneration = 0;
   int _networkSettingsGeneration = 0;
-  bool? _networkReloadPlaying;
+  ({bool playing, Duration position})? _networkReloadState;
+  VoidCallback? _restoreSubtitles;
   bool _networkRestarting = false;
   Volume? _sourceVolume;
   int? _sourceRotate;
@@ -890,13 +906,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// Reopen at the current position after a network setting changes.
   Future<void> reloadNetworkSettings() async {
-    if (_playerCount == 0 || isLive || _videoPlayerController == null) return;
+    if (_playerCount == 0 || isLive) return;
+    if (!_processing && _videoPlayerController == null) return;
     final source = dataSource;
     if (source is! NetworkSource) return;
-    final player = _videoPlayerController!;
-    final reloadGeneration = ++_networkSettingsGeneration;
-    final wasPlaying = _networkReloadPlaying ??= player.state.playing;
-    final position = player.state.position;
     final manual = NetworkSource(
       videoSource: source.videoCandidates?.isNotEmpty == true
           ? VideoUtils.getCdnUrl(source.videoCandidates!)
@@ -910,6 +923,20 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       videoBandwidth: source.videoBandwidth,
       audioBandwidth: source.audioBandwidth,
     );
+    if (_processing) {
+      // The in-flight setDataSource still owns the loading -> loaded/error
+      // transition. Cancel its network work and let it reopen the new source.
+      dataSource = manual;
+      _networkGeneration++;
+      _networkSession.cancel();
+      return;
+    }
+    final player = _videoPlayerController!;
+    final reloadGeneration = ++_networkSettingsGeneration;
+    final state = _networkReloadState ??= (
+      playing: player.state.playing,
+      position: player.state.position,
+    );
     try {
       _networkRestarting = true;
       _networkGeneration++;
@@ -919,17 +946,26 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return;
       }
       dataSource = manual;
-      await _createVideoController(manual, position, _sourceVolume, _sourceRotate);
-      if (reloadGeneration == _networkSettingsGeneration &&
-          wasPlaying && _playerCount > 0) {
-        await play();
+      await _createVideoController(
+        manual,
+        state.position,
+        _sourceVolume,
+        _sourceRotate,
+      );
+      if (reloadGeneration != _networkSettingsGeneration || _playerCount == 0) {
+        return;
       }
+      dataStatus.value = .loaded;
+      _restoreSubtitles?.call();
+      if (state.playing) await play();
     } catch (e) {
+      if (reloadGeneration != _networkSettingsGeneration) return;
+      dataStatus.value = .error;
       if (kDebugMode) debugPrint('reload network settings failed: $e');
       SmartDialog.showToast('切换播放设置失败，请重新加载视频');
     } finally {
       if (reloadGeneration == _networkSettingsGeneration) {
-        _networkReloadPlaying = null;
+        _networkReloadState = null;
       }
     }
   }
@@ -1150,8 +1186,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return null;
   }
 
-  // 开始播放
-  Future<void> _initializePlayer() async {
+  Future<void> _configurePlayer() async {
     if (_instance == null) return;
     // 设置倍速
     if (_videoPlayerController != null) {
@@ -1161,11 +1196,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }
     }
     _initVideoFit();
-
-    // 自动播放
-    if (_autoPlay) {
-      playIfExists();
-    }
   }
 
   List<StreamSubscription>? _subscriptions;
@@ -1881,6 +1911,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _playerCount = 0;
     _networkGeneration++;
     _networkSettingsGeneration++;
+    _restoreSubtitles = null;
+    _networkReloadState = null;
     _networkSession.dispose();
     if (removeSafeArea) {
       showSystemBar();

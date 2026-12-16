@@ -32,6 +32,14 @@ enum CDNService {
   final String? host;
 
   const CDNService(this.desc, [this.host]);
+
+  static CDNService fromStored(Object? name) {
+    if (name == 'hk_bcache') return hk_equinix;
+    return values.firstWhere(
+      (cdn) => cdn.name == name,
+      orElse: () => backupUrl,
+    );
+  }
 }
 
 // from https://rec.danmuji.org/dev/cdn-info/

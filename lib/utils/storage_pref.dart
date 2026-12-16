@@ -273,12 +273,8 @@ abstract final class Pref {
     defaultValue: Platform.isAndroid ? '30' : '0',
   );
 
-  static CDNService get defaultCDNService {
-    if (_setting.get(SettingBoxKey.CDNService) case final String cdnName) {
-      return CDNService.values.byName(cdnName);
-    }
-    return CDNService.backupUrl;
-  }
+  static CDNService get defaultCDNService =>
+      CDNService.fromStored(_setting.get(SettingBoxKey.CDNService));
 
   static bool get directCdnAuto =>
       _setting.get(SettingBoxKey.directCdnAuto, defaultValue: false);

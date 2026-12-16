@@ -37,6 +37,8 @@ jobs:
             - name: Prepare release metadata
               id: release_meta
               env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
                   RELEASE_INPUT_TAG: ${{ inputs.tag }}
                   RELEASE_PRERELEASE: ${{ inputs.prerelease }}
               shell: pwsh
@@ -63,6 +65,9 @@ jobs:
             - name: Apply Patch
               shell: pwsh
               run: lib/scripts/patch.ps1 android
+
+            - name: Check playback metadata and update selection
+              run: flutter test --no-pub test/playback_metadata_test.dart test/fork_settings_test.dart
 
             - name: Write key
               env:

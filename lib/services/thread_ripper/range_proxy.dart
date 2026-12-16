@@ -34,12 +34,14 @@ class RipperRangeProxy {
   // Reported once two nodes, or every node if the track has fewer, refused
   // with nothing completed in between. Waiting for a request to fail on
   // every node takes longer than mpv waits before it reconnects, which
-  // cancels that request. Requiring one of the playurl's own URLs among them
-  // never fired on a device: retries go to the first eight candidates, which
-  // are mostly synthesized mirrors.
+  // cancels that request. When the region excludes all original URLs,
+  // mirror refusals alone do not prove the signed URL has expired.
   void _refused(_Track track, Uri url) {
     String node(Uri url) => '${url.host}:${url.port}${url.path}';
     final nodes = track.refusedBy..add(node(url));
+    if (!track.resolver.originals.any((u) => nodes.contains(node(u)))) {
+      return;
+    }
     if (_closed ||
         nodes.length < min(2, track.resolver.urls.map(node).toSet().length)) {
       return;
@@ -714,19 +716,24 @@ class RipperRangeProxy {
         }
         continue;
       }
+      final origin = track.fallback;
       final candidates = track.resolver.pieceCandidates(
-        preferred,
+        origin == null ? preferred : [origin, ...preferred.where((u) => u != origin)],
         pieceIndex,
         round,
       );
       final limit = min(8, candidates.length);
       final tried = <Uri>{};
-      while (tried.length < limit) {
+      while (true) {
         job.check();
-        final untried = candidates.where((u) => !tried.contains(u)).toList();
+        // A region can exclude the only working URL. Keep the original
+        // signatures as a last resort, even beyond the eight-mirror limit.
+        final fallback = tried.length >= limit;
+        final pool = fallback ? track.resolver.originals : candidates;
+        final untried = pool.where((u) => !tried.contains(u)).toList();
         final allowed = untried.where(track.resolver.bans.allows).toList();
         final pair = (allowed.isEmpty ? untried : allowed)
-            .take(min(startup ? limit : 2, limit - tried.length))
+            .take(fallback ? 2 : min(startup ? limit : 2, limit - tried.length))
             .toList();
         if (pair.isEmpty) break;
         tried.addAll(pair);
@@ -747,6 +754,7 @@ class RipperRangeProxy {
             rescue: rescue,
           );
           job.check();
+          if (fallback) track.fallback = piece.url;
           autoConcurrency?.delivered(piece.bytes.length);
           return piece;
         } catch (e) {
@@ -1086,6 +1094,7 @@ class _Track {
   // Bytes per second of media; null when the bitrate is unknown.
   final double? byteRate;
   int? total;
+  Uri? fallback;
   _Job? request;
   bool opened = false;
   // Nodes that refused the track since its last complete piece.

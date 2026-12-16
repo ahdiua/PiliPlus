@@ -935,6 +935,20 @@ void main() {
       await proxy.start();
     });
 
+    test('seek and subsequent pieces can fall back outside the region', () async {
+      final url = proxy.registerCandidates(
+        [endpoint('/forbidden'), endpoint('/gone')],
+        originals: [endpoint('/good')],
+      );
+      expect((await fetch(url, range: 'bytes=0-65535')).$2, source.sublist(0, 65536));
+      final (response, bytes) = await fetch(url, range: 'bytes=400000-');
+      expect(response.statusCode, 206);
+      expect(bytes, source.sublist(400000));
+      expect(paths, contains('/forbidden'));
+      expect(requests, contains(('/good', 400000, 465535)));
+      expect(refused, 0);
+    });
+
     test('a track every node refuses is reported', () async {
       final result = await fetch(register(['/forbidden', '/gone']));
       expect(result.$1.statusCode, 502);

@@ -1,5 +1,6 @@
 param(
     [string]$Dart = "dart",
+    [switch]$Offline,
     # Run tool/network_bench/link_bench.dart instead of the tests; see its
     # header for -BenchArgs.
     [switch]$Bench,
@@ -17,7 +18,12 @@ New-Item -ItemType Directory -Path $networkLib, "$networkTests/fixtures" -Force 
 # app's patched UI dependencies. Only the test framework import is changed.
 Get-ChildItem -LiteralPath "$networkRepo/lib/services/thread_ripper" -Filter "*.dart" |
     Copy-Item -Destination $networkLib -Force
-foreach ($networkTestName in @("thread_ripper_test.dart", "thread_ripper_auto_test.dart", "playback_network_test.dart")) {
+foreach ($extra in @("models/common/video/cdn_type.dart", "utils/release_asset.dart")) {
+    $dest = Join-Path "$networkHarness/lib" $extra
+    New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+    Copy-Item -LiteralPath "$networkRepo/lib/$extra" -Destination $dest -Force
+}
+foreach ($networkTestName in @("thread_ripper_test.dart", "thread_ripper_auto_test.dart", "playback_network_test.dart", "fork_settings_test.dart")) {
     $networkTestText = [System.IO.File]::ReadAllText("$networkRepo/test/$networkTestName")
     $networkTestText = $networkTestText.Replace("package:flutter_test/flutter_test.dart", "package:test/test.dart")
     [System.IO.File]::WriteAllText("$networkTests/$networkTestName", $networkTestText)
@@ -43,10 +49,13 @@ analyzer:
 '@ | Set-Content -LiteralPath "$networkHarness/analysis_options.yaml" -Encoding utf8
 
 $networkOldPubCache = $env:PUB_CACHE
+$networkOldNoProxy = $env:NO_PROXY
+$env:NO_PROXY = "localhost,127.0.0.1,$networkOldNoProxy"
 $env:PUB_CACHE = Join-Path $networkHarness "pub_cache"
 Push-Location $networkHarness
 try {
-    & $Dart pub get
+    $pubArgs = if ($Offline) { @('--offline') } else { @() }
+    & $Dart pub get @pubArgs
     if ($LASTEXITCODE -ne 0) { throw "Network core dependency resolution failed" }
     if ($Bench) {
         & $Dart analyze lib bench
@@ -62,4 +71,5 @@ try {
 } finally {
     Pop-Location
     $env:PUB_CACHE = $networkOldPubCache
+    $env:NO_PROXY = $networkOldNoProxy
 }

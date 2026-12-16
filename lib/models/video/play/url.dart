@@ -59,6 +59,19 @@ class PlayUrlModel {
   bool isDrm = false;
   bool isPreview = false;
 
+  // OGV and course responses can put the flags outside video_info. A
+  // fallback response must never clear a restriction on the first response.
+  void includeRestrictions(Map data) {
+    for (final info in [data, data['arc'], data['play_view_business_info']]) {
+      if (info is! Map) continue;
+      isDrm = isDrm || _flag(info['is_drm']);
+      isPreview = isPreview || _flag(info['is_preview']);
+    }
+  }
+
+  bool canAccelerate({required bool isUgc, required bool episodesEnabled}) =>
+      !isDrm && !isPreview && (isUgc || episodesEnabled);
+
   @pragma('vm:notify-debugger-on-exception')
   int get missingVideoQualityBelowHighest {
     int best = -1;
@@ -109,8 +122,7 @@ class PlayUrlModel {
     language = json['language'] == null
         ? null
         : Language.fromJson(json['language']);
-    isDrm = _flag(json['is_drm']);
-    isPreview = _flag(json['is_preview']);
+    includeRestrictions(json);
     // debug
     // final clipInfoList = [
     //   {
@@ -137,7 +149,8 @@ class PlayUrlModel {
   }
 }
 
-bool _flag(dynamic value) => value == true || value == 1 || value == '1';
+bool _flag(dynamic value) =>
+    value == true || value == 1 || value == '1' || value == 'true';
 
 class Language {
   Language({
