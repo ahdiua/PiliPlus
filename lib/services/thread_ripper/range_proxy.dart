@@ -7,7 +7,9 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:PiliPlus/services/thread_ripper/auto_concurrency.dart';
+import 'package:PiliPlus/services/thread_ripper/cdn_history.dart';
 import 'package:PiliPlus/services/thread_ripper/cdn_resolver.dart';
+import 'package:PiliPlus/services/thread_ripper/network_stats.dart';
 
 class RipperRangeProxy {
   RipperRangeProxy({
@@ -15,6 +17,7 @@ class RipperRangeProxy {
     this.overseas = true,
     this.customHosts = const [],
     this.autoConcurrency,
+    this.history,
     required this.userAgent,
     this.referer = 'https://www.bilibili.com/',
     this.onActiveRequestsChanged,
@@ -57,6 +60,7 @@ class RipperRangeProxy {
 
   final int _fixedConcurrency;
   final RipperAutoConcurrency? autoConcurrency;
+  final RipperCdnHistory? history;
   int get concurrency => autoConcurrency?.threads ?? _fixedConcurrency;
   final bool overseas;
   final List<String> customHosts;
@@ -201,6 +205,40 @@ class RipperRangeProxy {
   final String userAgent;
   final String referer;
   final _tracks = <String, _Track>{};
+  final _meters = <String, RipperNodeMeter>{};
+  int _receivedBytes = 0;
+  int _duplicateBytes = 0;
+  int _videoPieceBytes = 0;
+  int _videoBitrate = 0;
+
+  RipperStats get stats {
+    final now = _clock.elapsedMilliseconds;
+    final nodes = <RipperNodeStats>[];
+    var total = 0.0;
+    var successful = 0;
+    for (final entry in _meters.entries) {
+      final meter = entry.value;
+      final speed = meter.speed(now);
+      total += speed;
+      if (meter.successful) successful++;
+      if (meter.active > 0 || speed > 0 || meter.successful) {
+        nodes.add((host: entry.key, active: meter.active, bytesPerSecond: speed));
+      }
+    }
+    nodes.sort((a, b) => b.bytesPerSecond.compareTo(a.bytesPerSecond));
+    return (
+      nodes: nodes,
+      active: _active,
+      limit: concurrency,
+      candidates: _meters.length,
+      successful: successful,
+      bytesPerSecond: total,
+      duplicateRatio: _duplicateBytes / max(1, _receivedBytes),
+      videoBitrate: _videoBitrate,
+      ahead: _ahead,
+      pieceBytes: _videoPieceBytes,
+    );
+  }
   final _bans = RipperBanList();
   final _jobs = <_Job>{};
   final _client = HttpClient()
@@ -284,9 +322,14 @@ class RipperRangeProxy {
       throw StateError('No download session or media candidates');
     }
     final id = '/$_token/${_tracks.length}';
+    for (final url in [...urls, ...?originals]) {
+      _meters.putIfAbsent(url.host, RipperNodeMeter.new);
+    }
+    if (!isAudio) _videoBitrate = bitrate ?? 0;
     _tracks[id] = _Track(
       RipperCdnResolver(
         urls,
+        history: history,
         bans: _bans,
         overseas:
             overseas ||
@@ -443,6 +486,8 @@ class RipperRangeProxy {
       deadline: deadline,
     );
     HttpClientRequest? request;
+    final meter = _meters[url.host]!;
+    meter.active++;
     final clock = Stopwatch()..start();
     receiving?.clock = clock;
     Timer? attemptTimer;
@@ -507,6 +552,14 @@ class RipperRangeProxy {
       await for (final chunk in response.timeout(const Duration(seconds: 4))) {
         job.check();
         received += chunk.length;
+        meter.add(chunk.length, _clock.elapsedMilliseconds);
+        _receivedBytes += chunk.length;
+        if (resume != null) {
+          final covered = (receiving?.base?.length ?? 0) + received;
+          final unique = max(0, covered - resume.covered);
+          _duplicateBytes += chunk.length - unique;
+          resume.covered += unique;
+        }
         autoConcurrency?.activity();
         bytes.add(chunk);
         if (bytes.length > end - start + 1) {
@@ -519,8 +572,13 @@ class RipperRangeProxy {
         throw const HttpException('Truncated CDN Range body');
       }
       completed = true;
+      meter.successful = true;
       track.refusedBy.clear();
+      if (!track.isAudio && (clip || priority >= 220)) {
+        autoConcurrency?.videoHead(received, clock.elapsed, track.byteRate);
+      }
       _measure(received, clock.elapsed);
+      history?.success(url.host, received, clock.elapsed, headMs);
       track.resolver.success(url, bytes.length, clock.elapsed);
       final result = BytesBuilder(copy: false);
       if (receiving?.base case final base?) result.add(base);
@@ -530,6 +588,7 @@ class RipperRangeProxy {
       if (receiving != null) resume?.keep(receiving.snapshot());
       if (status == 403 || status == 410) _refused(track, url);
       if (!job.cancelled) {
+        history?.failure(url.host, status, timeout: error is TimeoutException);
         track.resolver.failure(url, status: status, received: received);
         if (status == 412 || status == 429) {
           autoConcurrency?.pushback();
@@ -544,6 +603,7 @@ class RipperRangeProxy {
       }
       rethrow;
     } finally {
+      meter.active--;
       attemptTimer?.cancel();
       if (!completed) request?.abort();
       job.requests.remove(request);
@@ -710,6 +770,7 @@ class RipperRangeProxy {
             job,
             priority: 220,
             metadata: true,
+            resume: resume,
           );
         } catch (e) {
           error = e;
@@ -943,6 +1004,7 @@ class RipperRangeProxy {
             final floor = _minChunk(window, budget, preferred.length);
             final count = min(budget, max(1, (window / floor).ceil()));
             size = (window / count).ceil();
+            if (!track.isAudio) _videoPieceBytes = size;
             primaries = _assignments.assign(proven, track.resolver, count);
             batchIndex = 0;
           }
@@ -1130,6 +1192,8 @@ class _Piece {
 class _Resume {
   _Resume(this.length);
   final int length;
+  // Furthest byte received by any attempt for this piece, including retries.
+  int covered = 0;
   Uint8List? prefix;
 
   void keep(Uint8List? bytes) {

@@ -1,4 +1,4 @@
-// A measurement, not a test: a 48 MiB video and a 200 kbit/s audio track
+// A measurement, not a test: video and a 200 kbit/s audio track
 // played together through the thread-ripper proxy over one shared, capped
 // link (40 ms per response), with an 8 s player cache. Each mode prints the
 // start time, stalls and their total time, MiB handed to the player and sent
@@ -12,11 +12,12 @@
 //   seconds         of playback to measure (20)
 //   videoRate       video bytes per second (550000)
 //   perConnectionB  node b's bytes per second per connection (none)
-//   modes           comma separated, each fixed8, fixed16 or auto, with
+//   modes           comma separated, each fixed8, fixed16, legacy or auto, with
 //                   +deadline to report playback and register bitrates
 //                   (fixed8,fixed8+deadline,auto,auto+deadline)
 //   linkRate        bytes per second shared by every connection (1250000)
 //   perConnectionA  node a's bytes per second per connection (none)
+//   repetitions     runs per mode, with rotating order and median/P95 (1)
 //
 // docs/thread-ripper.md records the runs of 2026-11-28, for example
 //   -BenchArgs 30,700000,100000          (a slow node)
@@ -47,7 +48,10 @@ class Link {
   }) {
     var gone = false;
     unawaited(
-      response.done.then((_) => gone = true, onError: (Object _) => gone = true),
+      response.done.then(
+        (_) => gone = true,
+        onError: (Object _) => gone = true,
+      ),
     );
     var at = 0;
     var connectionAt = 0;
@@ -91,9 +95,6 @@ class Play {
   final double byteRate;
   int received = 0;
   double played = 0;
-  bool playing = false;
-  bool ended = false;
-  int underruns = 0;
   double get ahead => (received - played) / byteRate;
 }
 
@@ -110,13 +111,18 @@ Future<void> main(List<String> args) async {
       : ['fixed8', 'fixed8+deadline', 'auto', 'auto+deadline'];
   final linkRate = cap(4) ?? 1250000;
   final nodeA = cap(5);
-  final video = Uint8List.fromList(
-    List.generate(48 << 20, (i) => (i * 31) % 251),
-  );
-  final audio = Uint8List.fromList(
-    List.generate(1 << 20, (i) => (i * 17) % 251),
-  );
-  for (final mode in modes) {
+  final repeats = cap(6) ?? 1;
+  if (seconds <= 0 || videoRate <= 0 || repeats < 1 || linkRate <= 0) {
+    throw ArgumentError('Duration, rates and repetitions must be positive');
+  }
+  // Include the cache and proxy read-ahead. Generate only requested ranges.
+  int length(double rate) => ((seconds + 10) * rate).ceil() + (16 << 20);
+  final video = length(videoRate);
+  final audio = length(25000);
+  final starts = <String, List<int>>{};
+  final stallsMs = <String, List<int>>{};
+  for (var run = 0; run < repeats * modes.length; run++) {
+    final mode = modes[(run + run ~/ modes.length) % modes.length];
     final deadlines = mode.contains('+deadline');
     final timers = <Timer>[];
     final link = Link(linkRate);
@@ -126,126 +132,166 @@ Future<void> main(List<String> args) async {
       final source = request.uri.path.startsWith('/a') ? audio : video;
       final (start, end) = RipperRangeProxy.parseRange(
         request.headers.value('range'),
-        source.length,
+        source,
       );
       requests.add((request.uri.path, start, end));
       request.response
         ..statusCode = 206
-        ..headers.set('Content-Range', 'bytes $start-$end/${source.length}');
+        ..headers.set('Content-Range', 'bytes $start-$end/$source');
       link.send(
         request.response,
-        source.sublist(start, end + 1),
+        Uint8List(end - start + 1),
         timers,
         perConnection: request.uri.path.endsWith('-b') ? slowNode : nodeA,
       );
     });
     Uri at(String path) => Uri.parse('http://127.0.0.1:${cdn.port}$path');
-    final auto = mode.startsWith('auto') ? RipperAutoConcurrency() : null;
+    final auto = mode.startsWith('auto') || mode.startsWith('legacy')
+        ? RipperAutoConcurrency(adaptiveStartup: mode.startsWith('auto'))
+        : null;
     final proxy = RipperRangeProxy(
       concurrency: mode.startsWith('fixed16') ? 16 : 8,
       autoConcurrency: auto,
       userAgent: 'bench',
     );
+    final watch = Stopwatch()..start();
     await proxy.start();
-    final videoUrl = proxy.registerCandidates(
-      [at('/v-a'), at('/v-b')],
-      bitrate: deadlines ? (videoRate * 8).round() : null,
-    );
+    final videoUrl = proxy.registerCandidates([
+      at('/v-a'),
+      at('/v-b'),
+    ], bitrate: deadlines ? (videoRate * 8).round() : null);
     final audioUrl = proxy.registerCandidates(
       [at('/a-a'), at('/a-b')],
       isAudio: true,
       bitrate: deadlines ? 200000 : null,
     );
     final client = HttpClient();
-    // 4.4 Mbit/s video and 200 kbit/s audio, as in fork issue #5.
     final plays = [Play(videoRate), Play(25000)];
     final subs = <StreamSubscription<List<int>>>[];
-    for (final (i, url) in [videoUrl, audioUrl].indexed) {
-      final response = await (await client.getUrl(Uri.parse(url))).close();
-      subs.add(
-        response.listen(
-          (chunk) => plays[i].received += chunk.length,
-          onDone: () => plays[i].ended = true,
-          onError: (Object _) => plays[i].ended = true,
-        ),
-      );
-    }
-    final watch = Stopwatch()..start();
-    var last = watch.elapsed;
-    var playing = false;
-    var stalls = 0;
-    var stalledMs = 0;
-    Duration? startedAt;
-    final threads = <int>[];
     final done = Completer<void>();
-    Timer.periodic(const Duration(milliseconds: 50), (ticker) {
-      final now = watch.elapsed;
-      final dt = (now - last).inMicroseconds / 1000000;
-      last = now;
-      // mpv plays both tracks together: either running dry stalls both.
-      if (playing) {
-        for (final p in plays) {
-          p.played = min(p.received.toDouble(), p.played + p.byteRate * dt);
+    void fail(Object error) {
+      if (!done.isCompleted) done.completeError(error);
+    }
+
+    Timer? timer;
+    try {
+      final responses = await Future.wait([
+        for (final url in [videoUrl, audioUrl])
+          client.getUrl(Uri.parse(url)).then((r) => r.close()),
+      ]).timeout(const Duration(seconds: 30));
+      for (final (i, response) in responses.indexed) {
+        if (response.statusCode != 200 ||
+            response.contentLength != (i == 0 ? video : audio)) {
+          throw StateError('Invalid track $i response: ${response.statusCode}');
         }
-        if (plays.any((p) => p.played >= p.received && !p.ended)) {
-          playing = false;
-          stalls++;
-          auto?.stall();
-        }
-      } else if (plays.every((p) => p.ahead >= 1 || p.ended)) {
-        playing = true;
-        startedAt ??= now;
-      } else if (startedAt != null) {
-        stalledMs += (dt * 1000).round();
-      }
-      for (final (i, p) in plays.indexed) {
-        if (p.ahead > 8) {
-          if (!subs[i].isPaused) subs[i].pause();
-        } else if (subs[i].isPaused) {
-          subs[i].resume();
-        }
-      }
-      final ahead = plays.map((p) => p.ahead).reduce(min);
-      auto?.buffer(ahead, playing);
-      if (deadlines) {
-        // Started and stalled alike count as playing; the stall is told.
-        proxy.updatePlayback(
-          aheadSeconds: ahead,
-          rate: 1,
-          playing: startedAt != null,
-          stalled: startedAt != null && !playing,
+        subs.add(
+          response.listen(
+            (chunk) => plays[i].received += chunk.length,
+            onDone: () =>
+                fail(StateError('Track $i ended before the benchmark')),
+            onError: fail,
+          ),
         );
       }
-      if (auto != null &&
-          (threads.isEmpty || threads.last != auto.threads)) {
-        threads.add(auto.threads);
+      var last = watch.elapsed;
+      var playing = false;
+      var stalls = 0;
+      var stalledMs = 0;
+      Duration? startedAt;
+      final threads = <int>[];
+      timer = Timer.periodic(const Duration(milliseconds: 50), (ticker) {
+        final now = watch.elapsed;
+        final dt = (now - last).inMicroseconds / 1000000;
+        last = now;
+        // mpv plays both tracks together: either running dry stalls both.
+        if (playing) {
+          final progress = min(dt, plays.map((p) => p.ahead).reduce(min));
+          for (final p in plays) {
+            p.played += p.byteRate * progress;
+          }
+          if (progress < dt) {
+            stalledMs += ((dt - progress) * 1000).round();
+            playing = false;
+            stalls++;
+            auto?.stall();
+          }
+        } else {
+          if (startedAt != null) stalledMs += (dt * 1000).round();
+          if (plays.every((p) => p.ahead >= 1)) {
+            playing = true;
+            startedAt ??= now;
+          }
+        }
+        for (final (i, p) in plays.indexed) {
+          if (p.ahead > 8) {
+            if (!subs[i].isPaused) subs[i].pause();
+          } else if (subs[i].isPaused) {
+            subs[i].resume();
+          }
+        }
+        final ahead = plays.map((p) => p.ahead).reduce(min);
+        auto?.buffer(ahead, playing);
+        if (deadlines) {
+          // Started and stalled alike count as playing; the stall is told.
+          proxy.updatePlayback(
+            aheadSeconds: ahead,
+            rate: 1,
+            playing: startedAt != null,
+            stalled: startedAt != null && !playing,
+          );
+        }
+        if (auto != null && (threads.isEmpty || threads.last != auto.threads)) {
+          threads.add(auto.threads);
+        }
+        if (now.inSeconds >= seconds && !done.isCompleted) {
+          ticker.cancel();
+          if (startedAt == null) {
+            fail(StateError('Playback did not start in $seconds seconds'));
+          } else {
+            done.complete();
+          }
+        }
+      });
+      await done.future;
+      final media = requests.where((r) => r.$2 >= 65536).toList();
+      final ends = media.map((r) => '${r.$1[1]}:${r.$3}').toList();
+      final copies = ends.length - ends.toSet().length;
+      final delivered = plays.fold(0, (n, p) => n + p.received);
+      (starts[mode] ??= []).add(startedAt!.inMilliseconds);
+      (stallsMs[mode] ??= []).add(stalledMs);
+      print(
+        '$mode: start ${startedAt?.inMilliseconds} ms, stalls $stalls '
+        '(${stalledMs} ms), '
+        'delivered ${(delivered / 1048576).toStringAsFixed(1)} MiB, '
+        'link sent ${(link.sent / 1048576).toStringAsFixed(1)} MiB, '
+        'requests ${media.length}, copies $copies'
+        '${auto == null ? '' : ', threads $threads'}',
+      );
+    } finally {
+      timer?.cancel();
+      for (final s in subs) {
+        await s.cancel();
       }
-      if (now.inSeconds >= seconds) {
-        ticker.cancel();
-        done.complete();
+      proxy.close();
+      client.close(force: true);
+      for (final t in timers) {
+        t.cancel();
       }
-    });
-    await done.future;
-    final media = requests.where((r) => r.$2 >= 65536).toList();
-    final ends = media.map((r) => '${r.$1[1]}:${r.$3}').toList();
-    final copies = ends.length - ends.toSet().length;
-    final delivered = plays.fold(0, (n, p) => n + p.received);
-    print(
-      '$mode: start ${startedAt?.inMilliseconds} ms, stalls $stalls '
-      '(${stalledMs} ms), '
-      'delivered ${(delivered / 1048576).toStringAsFixed(1)} MiB, '
-      'link sent ${(link.sent / 1048576).toStringAsFixed(1)} MiB, '
-      'requests ${media.length}, copies $copies'
-      '${auto == null ? '' : ', threads $threads'}',
-    );
-    for (final s in subs) {
-      await s.cancel();
+      await cdn.close(force: true);
     }
-    proxy.close();
-    client.close(force: true);
-    for (final t in timers) {
-      t.cancel();
+  }
+  if (repeats > 1) {
+    String summary(List<int> values) {
+      values.sort();
+      final median =
+          (values[(values.length - 1) ~/ 2] + values[values.length ~/ 2]) / 2;
+      return '${median.round()}/${values[(values.length * .95).ceil() - 1]} ms';
     }
-    await cdn.close(force: true);
+
+    for (final mode in modes) {
+      print(
+        '$mode ($repeats runs) median/P95 start ${summary(starts[mode]!)}, stalls ${summary(stallsMs[mode]!)}',
+      );
+    }
   }
 }

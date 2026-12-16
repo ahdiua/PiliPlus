@@ -31,6 +31,7 @@ import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
 import 'package:PiliPlus/services/service_locator.dart';
+import 'package:PiliPlus/services/thread_ripper/network_stats.dart';
 import 'package:PiliPlus/services/thread_ripper/playback_network_session.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
@@ -824,6 +825,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       if (generation == _networkSettingsGeneration) _processing = false;
     }
   }
+
+  RipperStats? get btrStats => _networkSession.stats;
 
   late final _networkSession = PlaybackNetworkSession(
     userAgent: BrowserUa.pc,

@@ -1,6 +1,8 @@
 import 'package:PiliPlus/services/thread_ripper/auto_concurrency.dart';
+import 'package:PiliPlus/services/thread_ripper/cdn_history.dart';
 import 'package:PiliPlus/services/thread_ripper/cdn_resolver.dart';
 import 'package:PiliPlus/services/thread_ripper/direct_cdn_selector.dart';
+import 'package:PiliPlus/services/thread_ripper/network_stats.dart';
 import 'package:PiliPlus/services/thread_ripper/range_proxy.dart';
 
 class PlaybackNetworkOptions {
@@ -68,6 +70,7 @@ class PlaybackNetworkSession {
 
   RipperAutoConcurrency? get autoConcurrency => _proxy?.autoConcurrency;
   bool get usingBtr => _proxy != null;
+  RipperStats? get stats => _proxy?.stats;
 
   /// See [RipperRangeProxy.updatePlayback]; does nothing without BTR.
   void updatePlayback({
@@ -105,6 +108,7 @@ class PlaybackNetworkSession {
       final proxy =
           proxyFactory?.call(options, _autoConcurrency) ??
           RipperRangeProxy(
+            history: RipperCdnHistory.current,
             concurrency: options.concurrency,
             overseas: options.overseas,
             autoConcurrency: options.autoConcurrency ? _autoConcurrency : null,

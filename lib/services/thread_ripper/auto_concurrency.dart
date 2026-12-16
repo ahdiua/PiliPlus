@@ -3,8 +3,9 @@ import 'dart:math';
 
 /// One controller per player; learned limits survive a change of video.
 class RipperAutoConcurrency {
-  RipperAutoConcurrency({int Function()? now})
+  RipperAutoConcurrency({int Function()? now, this.adaptiveStartup = true})
     : _now = now ?? (() => _clock.elapsedMilliseconds);
+  final bool adaptiveStartup;
   static final _clock = Stopwatch()..start();
   final int Function() _now;
   static const ladder = [8, 12, 16, 24, 32, 48, 64];
@@ -23,6 +24,19 @@ class RipperAutoConcurrency {
   // A start above the player's own level, which it returns to once ahead.
   ({int base, int until})? _startup;
   int get threads => ladder[_level];
+  bool _awaitingHead = false;
+
+  // Use the first real video range, not a separate probe. At eight slots
+  // there are normally six video pieces. Allow headroom for audio, RTT and
+  // variation across connections. Decide before dividing the first window.
+  void videoHead(int bytes, Duration elapsed, double? byteRate) {
+    if (!_awaitingHead || bytes < 48 * 1024) return;
+    _awaitingHead = false;
+    final us = elapsed.inMicroseconds;
+    final slow = us >= 300000 &&
+        (byteRate == null || bytes * 4000000 / us < byteRate);
+    if (slow) _boostStartup();
+  }
 
   double _throughput(int at) {
     _buckets.removeWhere((b) => at - b.at > 5000);
@@ -205,6 +219,7 @@ class RipperAutoConcurrency {
   bool slow() => _saturation(_now()) >= .6 && _stepUp(false);
 
   void pushback() {
+    _awaitingHead = false;
     _rests[_level] = (until: _now() + 180000, hard: true);
     if (_level > 0) _setLevel(_level - 1, null);
   }
@@ -219,6 +234,19 @@ class RipperAutoConcurrency {
     _boundSpans.clear();
     if (_saturated) _saturatedSince = at;
     if (_bound) _boundSince = at;
+    _awaitingHead = adaptiveStartup;
+    if (adaptiveStartup) {
+      final base = _startup?.base ?? _level;
+      _startup = null;
+      if (base < _level) _setLevel(base, null);
+      _changedAt = at;
+      return;
+    }
+    _boostStartup();
+  }
+
+  void _boostStartup() {
+    final at = _now();
     final base = _startup?.base ?? _level;
     final target = _startupLevel(at);
     if (target > _level) _setLevel(target, null);

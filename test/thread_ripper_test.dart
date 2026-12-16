@@ -5,11 +5,68 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:PiliPlus/services/thread_ripper/auto_concurrency.dart';
+import 'package:PiliPlus/services/thread_ripper/cdn_history.dart';
 import 'package:PiliPlus/services/thread_ripper/cdn_resolver.dart';
+import 'package:PiliPlus/services/thread_ripper/network_stats.dart';
 import 'package:PiliPlus/services/thread_ripper/range_proxy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('new resources use host hints, never old signatures, with bounded TTL', () {
+    var now = DateTime(2026);
+    final history = RipperCdnHistory(now: () => now);
+    final original = Uri.parse('https://a.bilivideo.com/next.m4s?sig=new');
+    final fast = original.replace(host: 'b.bilivideo.com');
+    final alternate = original.replace(host: 'c.bilivideo.com');
+    final pool = [original, alternate, fast];
+    List<Uri> startup() => RipperCdnResolver(
+      pool,
+      originals: [original],
+      history: history,
+    ).startupCandidates();
+    expect(startup(), pool);
+    history.success(fast.host, 65536, const Duration(milliseconds: 100), 30);
+    history.success(alternate.host, 65536, const Duration(milliseconds: 300), 150);
+    expect(startup(), [fast, alternate, original]);
+    history.failure(fast.host, 403);
+    history.failure(fast.host, 410);
+    expect(startup().first, fast);
+    history.failure(fast.host, 429);
+    expect(startup().first, alternate);
+    expect(startup().last, fast);
+    now = now.add(RipperCdnHistory.ttl);
+    expect(startup(), pool);
+    history.success(fast.host, 65536, const Duration(milliseconds: 100), 30);
+    for (var i = 0; i < RipperCdnHistory.capacity; i++) {
+      history.failure('node-$i.bilivideo.com', 500);
+    }
+    expect(startup(), pool);
+  });
+
+  test('history keeps a signed origin in the first metadata race', () {
+    final history = RipperCdnHistory();
+    final original = Uri.parse('https://z.bilivideo.com/x.m4s');
+    final nodes = [
+      for (final host in ['a', 'b', 'c', 'd'])
+        original.replace(host: '$host.bilivideo.com'),
+    ];
+    for (final n in nodes) {
+      history.success(n.host, 65536, const Duration(milliseconds: 100), 30);
+    }
+    final resolver = RipperCdnResolver(nodes, originals: [original], history: history);
+    expect(resolver.startupCandidates().take(3), contains(original));
+    expect(resolver.urls, isNot(contains(original)));
+  });
+
+  test('node speed uses a rolling second and falls to zero while idle', () {
+    final meter = RipperNodeMeter();
+    meter.add(1000, 100);
+    expect(meter.speed(1000), 1000);
+    meter.add(300, 1100);
+    expect(meter.speed(1500), 800);
+    expect(meter.speed(3200), 0);
+  });
+
   test('CDN synthesis preserves signed path/query and resets peer ports', () {
     final urls = RipperCdnResolver.candidates([
       'https://peer.szbdyd.com:4483/upgcxcode/video.m4s?sign=a%2Bb&x=1',
@@ -480,6 +537,23 @@ void main() {
     return (res, bytes);
   }
 
+  test('live stats count valid bytes and never expose signed paths', () async {
+    final url = proxy.registerCandidates(
+      [endpoint('/good?sign=private')],
+      bitrate: 7200000,
+    );
+    proxy.updatePlayback(aheadSeconds: 4, rate: 1, playing: true);
+    expect((await fetch(url)).$2, source);
+    final stats = proxy.stats;
+    expect((stats.successful, stats.candidates), (1, 1));
+    expect((stats.active, stats.limit), (0, 4));
+    expect((stats.videoBitrate, stats.ahead), (7200000, 4));
+    expect(stats.duplicateRatio, 0);
+    expect(stats.pieceBytes, greaterThan(0));
+    expect(stats.nodes.single.host, '127.0.0.1');
+    expect(stats.toString(), isNot(contains('private')));
+  });
+
   // Reads [url] the way mpv plays it at [byteRate] bytes per second: playback
   // starts, and resumes after running dry, with [startSeconds] buffered;
   // reading pauses above [maxSeconds], mpv's cache limit, so the proxy sees
@@ -711,7 +785,7 @@ void main() {
     final auto = _CountingAuto();
     proxy = RipperRangeProxy(autoConcurrency: auto, userAgent: 'test');
     await proxy.start();
-    expect((auto.sessions, auto.threads), (1, 16));
+    expect((auto.sessions, auto.threads), (1, 8));
     final video = register(['/good']);
     final audio = register(['/good']);
     await fetch(video, range: 'bytes=0-1023');

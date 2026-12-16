@@ -7,6 +7,7 @@ import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/retry_interceptor.dart';
 import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/services/thread_ripper/cdn_history.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
@@ -129,7 +130,12 @@ class Request {
   }
 
   static void _watchConnectivity() {
-    Connectivity().onConnectivityChanged.skip(1).listen(_onConnectivityChanged);
+    var first = true;
+    Connectivity().onConnectivityChanged.listen((result) {
+      RipperCdnHistory.current = RipperCdnHistory();
+      if (!first && Platform.isIOS) _onConnectivityChanged(result);
+      first = false;
+    });
   }
 
   static (IOHttpClientAdapter, ConnectionManager?) _createPool() {
@@ -251,7 +257,7 @@ class Request {
         return status != null && status >= 200 && status < 300;
       };
 
-    if (Platform.isIOS) _watchConnectivity();
+    _watchConnectivity();
   }
 
   /*

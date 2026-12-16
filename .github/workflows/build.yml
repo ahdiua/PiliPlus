@@ -66,8 +66,8 @@ jobs:
               shell: pwsh
               run: lib/scripts/patch.ps1 android
 
-            - name: Check playback metadata and update selection
-              run: flutter test --no-pub test/playback_metadata_test.dart test/fork_settings_test.dart
+            - name: Check BTR panel, playback metadata and update selection
+              run: flutter test --no-pub test/btr_info_panel_test.dart test/playback_metadata_test.dart test/fork_settings_test.dart
 
             - name: Write key
               env:

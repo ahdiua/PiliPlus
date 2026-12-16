@@ -30,6 +30,7 @@ import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/action_item.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/menu_row.dart';
+import 'package:PiliPlus/pages/video/widgets/btr_info_panel.dart';
 import 'package:PiliPlus/pages/video/widgets/header_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/header_mixin.dart';
 import 'package:PiliPlus/pages/video/widgets/time_battery_mixin.dart';
@@ -686,6 +687,7 @@ class HeaderControlState extends State<HeaderControl>
   }) {
     final hwdec = player.getProperty('hwdec-current');
     final volume = player.getProperty('volume');
+    final controller = PlPlayerController.instance;
     showDialog(
       context: context,
       builder: (context) {
@@ -701,6 +703,10 @@ class HeaderControlState extends State<HeaderControl>
               child: SingleChildScrollView(
                 child: Column(
                   children: [
+                    if (controller != null &&
+                        identical(controller.videoPlayerController, player) &&
+                        controller.btrStats != null)
+                      BtrInfoPanel(read: () => controller.btrStats),
                     ListTile(
                       dense: true,
                       title: const Text("Resolution"),

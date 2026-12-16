@@ -20,12 +20,18 @@
 - **BTR 多线程加速**：默认开启（从未改过这个开关的用户会直接启用；手动关闭过的保持关闭）。
   开启后音视频共用连接预算，自动选择并发
   CDN，按速度分配分块、补救慢请求，并严格校验 Range 响应与资源长度。
-  海外节点默认开启，也可改用大陆节点。自动并发默认开启，起播最高先到 16，
+  海外节点默认开启，也可改用大陆节点。自动并发默认开启，首次起播从 8 开始，
   后续在 8/12/16/24/32/48/64 档调整；手动模式可选 4/8/16/32/64，默认 8。
   海外候选组还包含教育网 `cn-fjfz-fx-01-01.bilivideo.com` 和华为云融合
   `upos-sz-mirror08h.bilivideo.com`；此分组也用于直连 CDN 自动优选。
 
-BTR 下载核心的几项行为：
+## 起播和播放信息
+
+- **跨视频 CDN 记忆**。同一网络下，在内存中保留最多 64 个主机的近期响应头耗时、吞吐及可靠性，20 分钟过期。网络变化时重新学习。不会保存视频路径、签名或账号。超时和限流会降低排名，签名拒绝（403/410）不影响下个视频。排序只作用于新资源的候选，前三个探测地址中为可用的原始地址保留一个位置。
+- **自动起播**。复用首个有效视频块，通常为 64 KiB。若请求耗时至少 300 ms，且单连接速度低于视频需求的四分之一或缺少码率，在分配首个窗口前尝试升到 16。保留原有限流退避和后续调整逻辑。手动并发不变。
+- **播放页 → 更多 → 播放信息**。BTR 运行时，每秒更新音视频合计下载速度、视频码率、缓冲领先秒数、活动请求、成功节点数、视频分块大小和各节点速度。重复流量按同一分块多次收到的重叠字节占下载字节的比例计算，不含 HTTP 头和跨拖动重复读取。弹窗关闭后停止刷新。
+
+## 下载行为
 
 - **边收边转**：按文件顺序输出时，队首分块收到多少就先交给 mpv 多少（取各副本中收得最多的那个），
   不再等整块下完。原先整块交付时，带宽受限的情况下音频开头块耗尽后，下一块要好几秒才到，
@@ -82,7 +88,7 @@ BTR 下载核心的几项行为：
 Flutter 环境可运行：
 
 ```text
-flutter test test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test/playback_network_test.dart test/playback_metadata_test.dart test/fork_settings_test.dart
+flutter test test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test/playback_network_test.dart test/playback_metadata_test.dart test/fork_settings_test.dart test/btr_info_panel_test.dart
 ```
 
 只有 Dart SDK 时，可在 Windows 运行：
@@ -107,7 +113,25 @@ import，然后运行静态检查与原有断言。不会包含依赖 Flutter �
 ./tool/test_network_core.ps1 -Dart '路径/dart.exe' -Bench -BenchArgs 30,700000,100000
 ```
 
-## 测量记录
+## 2.2.1F.2 起播对照
+
+新工具从代理启动前计时，音视频并行打开，双方都缓冲到 1 秒才记为起播。按时长和码率生成足量数据，断流或未起播会报错。最后一个参数为每组重复次数，测试轮换执行顺序。示例使用 7.2 Mbit/s 视频、200 kbit/s 音频、10 Mbit/s 共享链路和 40 ms 延迟，每轮 6 秒。
+
+```powershell
+./tool/test_network_core.ps1 -Dart '路径/dart.exe' -Bench -BenchArgs 6,900000,-,'legacy+deadline,auto+deadline',1250000,-,5
+./tool/test_network_core.ps1 -Dart '路径/dart.exe' -Bench -BenchArgs 6,900000,150000,'legacy+deadline,auto+deadline',1250000,150000,5
+```
+
+| 场景 | 原起播策略，中位数 / P95 | 自适应起播，中位数 / P95 |
+|---|---:|---:|
+| 共享总带宽 | 3252 / 3285 ms | 2451 / 2451 ms |
+| 额外限制每个连接 150 KB/s | 2636 / 2676 ms | 2636 / 2641 ms |
+
+每组 5 次，P95 为样本最大值。只比较本地模拟的起播策略，未测解码、真机首帧、长时间卡顿或真实海外节点。
+
+## 旧版工具的测量记录
+
+旧版在两轨 HTTP 响应建立后才开始计时。固定大小的音视频可能早于测试结束，尤其是下面的 60 秒测试。旧数据只供参考，不能与新版起播时间直接比较。
 
 2026-11-28，本机用共享链路夹具测量，音视频同时播放（音频 200 kbit/s），播放器缓存上限 8 秒，每项一轮。
 单轮结果有噪声，只看量级；尚未在真机验证。

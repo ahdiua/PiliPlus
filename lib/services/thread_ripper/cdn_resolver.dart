@@ -2,6 +2,8 @@
 // See docs/thread-ripper.md and docs/licenses/bilibili-thread-ripper.txt.
 import 'dart:math';
 
+import 'package:PiliPlus/services/thread_ripper/cdn_history.dart';
+
 class RipperCdnResolver {
   static const mainlandHosts = [
     'upos-sz-mirrorali.bilivideo.com',
@@ -99,15 +101,18 @@ class RipperCdnResolver {
   }
 
   RipperCdnResolver(
-    this.urls, {
+    List<Uri> urls, {
+    this.history,
     RipperBanList? bans,
     this.overseas = true,
     List<Uri>? originals,
     DateTime Function()? now,
-  }) : bans = bans ?? RipperBanList(),
+  }) : urls = history?.rank(urls) ?? urls,
+       bans = bans ?? RipperBanList(),
        now = now ?? DateTime.now,
        originals = originals ?? urls;
   final DateTime Function() now;
+  final RipperCdnHistory? history;
   final RipperBanList bans;
   final List<Uri> urls;
   final List<Uri> originals;
@@ -186,11 +191,19 @@ class RipperCdnResolver {
     return selected;
   }
 
-  List<Uri> startupCandidates() =>
-      _unbanned({...originals, ...urls}.toList())
-          .where(_available)
-          .take(8)
-          .toList();
+  List<Uri> startupCandidates() {
+    final pool = _unbanned({...originals, ...urls}.toList())
+        .where(_available)
+        .toList();
+    final ordered = history?.rank(pool) ?? pool;
+    // Metadata races at most three nodes. Reserve one place for an
+    // original signature even if three mirrors have better history.
+    final original = ordered.indexWhere(originals.contains);
+    if (history != null && original >= 3) {
+      ordered.insert(2, ordered.removeAt(original));
+    }
+    return ordered.take(8).toList();
+  }
 
   List<Uri> pieceCandidates(List<Uri> preferred, int index, int round) {
     final offset = preferred.isEmpty ? 0 : round % preferred.length;

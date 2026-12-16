@@ -11,7 +11,7 @@ void main() {
   for (final scenario in scenarios) {
     test('automatic concurrency matches upstream: ${scenario['name']}', () {
       var now = 5000;
-      final auto = RipperAutoConcurrency(now: () => now);
+      final auto = RipperAutoConcurrency(now: () => now, adaptiveStartup: false);
       for (final step in scenario['steps'] as List) {
         now = step['at'];
         final args = step['args'] as List;
@@ -39,7 +39,7 @@ void main() {
   test('a full mpv cache below 15 s also ends the start', () {
     var now = 5000;
     var asked = 0;
-    final auto = RipperAutoConcurrency(now: () => now);
+    final auto = RipperAutoConcurrency(now: () => now, adaptiveStartup: false);
     bool full() {
       asked++;
       return true;
@@ -61,6 +61,28 @@ void main() {
     now += 2500;
     auto.buffer(4, true, cacheFull: full);
     expect((auto.threads, asked), (8, 2));
+  });
+
+  test('video head scales a cold start only for slow connections', () {
+    var now = 10000;
+    final auto = RipperAutoConcurrency(now: () => now);
+    auto.newSession();
+    expect(auto.threads, 8);
+    auto.videoHead(65536, const Duration(milliseconds: 100), 900000);
+    expect(auto.threads, 8);
+    auto.newSession();
+    auto.videoHead(1, const Duration(milliseconds: 500), 900000);
+    expect(auto.threads, 8);
+    auto.videoHead(65536, const Duration(milliseconds: 470), 900000);
+    expect(auto.threads, 16);
+    now += 3000;
+    auto.buffer(18, true);
+    expect(auto.threads, 12);
+    auto.newSession();
+    expect(auto.threads, 8);
+    auto.pushback();
+    auto.videoHead(65536, const Duration(milliseconds: 470), 900000);
+    expect(auto.threads, 8);
   });
 
   group('native network-bound signal', () {
