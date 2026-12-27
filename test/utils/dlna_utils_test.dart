@@ -1,4 +1,3 @@
-import 'package:PiliPlus/utils/dlna_utils.dart';
 import 'package:dlna_dart/dlna.dart';
 import 'package:dlna_dart/xmlParser.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,18 +22,15 @@ void main() {
     final device = deviceWithControlUrl(
       '_urn:schemas-upnp-org:service:AVTransport_control',
     );
-    expect(() => device.controlURL('AVTransport'), throwsFormatException);
-
-    normalizeLegacyDlnaControlUrls(device);
-
+    // dlna_dart 0.1.4 resolves these paths itself. Prepending ./ would
+    // send an extra path segment to receivers with literal path matching.
     expect(
       device.controlURL('AVTransport'),
       'http://192.0.2.1:49152/_urn:schemas-upnp-org:service:AVTransport_control',
     );
-    normalizeLegacyDlnaControlUrls(device);
     expect(
       device.info.serviceList.single['controlURL'],
-      './_urn:schemas-upnp-org:service:AVTransport_control',
+      '_urn:schemas-upnp-org:service:AVTransport_control',
     );
   });
 
@@ -46,10 +42,11 @@ void main() {
       'https://example.com/control',
     ]) {
       final device = deviceWithControlUrl(path);
-      final original = device.controlURL('AVTransport');
-      normalizeLegacyDlnaControlUrls(device);
       expect(device.info.serviceList.single['controlURL'], path);
-      expect(device.controlURL('AVTransport'), original);
+      expect(
+        device.controlURL('AVTransport'),
+        Uri.parse('http://192.0.2.1:49152').resolve(path).toString(),
+      );
     }
   });
 
@@ -69,7 +66,6 @@ void main() {
         ],
       ),
     );
-    normalizeLegacyDlnaControlUrls(device);
     for (final service in ['AVTransport', 'RenderingControl']) {
       expect(
         device.controlURL(service),

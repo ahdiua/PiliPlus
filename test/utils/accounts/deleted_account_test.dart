@@ -14,6 +14,7 @@ LoginAccount _account() => LoginAccount(
   }),
   accessKey: 'access-key',
   refresh: 'refresh-token',
+  buvid: 'test-buvid',
 );
 
 void main() {
