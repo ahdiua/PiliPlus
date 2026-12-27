@@ -38,11 +38,18 @@ if ($LASTEXITCODE -ne 0 -or $tagged -cne $commit) {
 if ([string]::IsNullOrEmpty($env:GH_REPO)) {
     Stop-Release 'Repository is required.'
 }
-$published = gh api --paginate "repos/$env:GH_REPO/releases" --jq '.[] | select(any(.assets[]; .state == "uploaded" and .size > 0 and (.name | endswith("_arm64-v8a.apk")))) | .tag_name'
+$existing = gh api --paginate "repos/$env:GH_REPO/releases" --jq '.[] | select(any(.assets[]; .state == "uploaded" and .size > 0 and (.name | endswith("_arm64-v8a.apk")))) | [.tag_name, .draft] | @tsv'
 if ($LASTEXITCODE -ne 0) {
     Stop-Release 'Cannot check existing releases.'
 }
-if ($tag -cin @($published)) {
+foreach ($row in $existing) {
+    $existingTag, $draft = $row -split "`t", 2
+    if ($existingTag -cne $tag) { continue }
+    if ($draft -ceq 'true') {
+        # The release action uploads assets before publishing a stable
+        # release. Never overwrite that APK or publish an unverified draft.
+        Stop-Release "Unpublished draft for $tag contains an APK. Verify the artifact and commit $commit at https://github.com/$env:GH_REPO/releases and publish the existing draft. Do not push a new tag."
+    }
     Stop-Release "An ARM64 APK already exists for $tag. Push a new tag instead."
 }
 

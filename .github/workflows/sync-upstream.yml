@@ -6,7 +6,7 @@ on:
     workflow_dispatch:
         inputs:
             source:
-                description: "release: upstream's latest full release; main: upstream's latest main commit"
+                description: "release: latest published numeric upstream tag; main: latest upstream main, including previews"
                 type: choice
                 options:
                     - release

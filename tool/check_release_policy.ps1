@@ -37,14 +37,19 @@ function git {
 function gh {
     $line = $args -join ' '
     $global:LASTEXITCODE = 0
-    if ($line.StartsWith('api repos/bggRGjQaUbCoE/PiliPlus/releases/latest ')) {
+    if ($line.StartsWith('api --paginate repos/bggRGjQaUbCoE/PiliPlus/releases?per_page=100 ')) {
         if (-not $line.Contains('select(.draft == false and .prerelease == false)')) {
             throw 'Missing full-release filter'
         }
         if ($env:API_ERROR) {
             $global:LASTEXITCODE = 1; return "gh: fixture error (HTTP $env:API_ERROR)"
         }
-        return $env:UPSTREAM_TAG
+        if (-not $line.Contains('[.published_at, .tag_name] | @tsv')) {
+            throw 'Expected publication time and tag'
+        }
+        if ($env:UPSTREAM_ROWS) { return $env:UPSTREAM_ROWS -split ',' }
+        if ($env:UPSTREAM_TAG) { return "2026-11-14T00:00:00Z`t$env:UPSTREAM_TAG" }
+        return
     }
     if ($line.StartsWith("api repos/$env:GH_REPO/releases/tags/$env:CURRENT_PRE_RELEASE_TAG ")) {
         if (-not $line.Contains('.prerelease == true and .draft == false and any(.assets[]; .state == "uploaded" and .size > 0 and (.name | endswith("_arm64-v8a.apk")))')) {
@@ -60,7 +65,14 @@ function gh {
             if ($env:API_ERROR) {
                 $global:LASTEXITCODE = 1; return "gh: fixture error (HTTP $env:API_ERROR)"
             }
-            return $env:TEST_PUBLISHED -split ','
+            if (-not $line.Contains('[.tag_name, .draft] | @tsv')) {
+                throw 'Missing draft state'
+            }
+            foreach ($tag in ($env:TEST_PUBLISHED -split ',')) {
+                if ($tag) { "$tag`tfalse" }
+            }
+            if ($env:TEST_DRAFT) { "$env:TEST_DRAFT`ttrue" }
+            return
         }
         if (-not $line.Contains('select(.prerelease == true and .draft == false) | .tag_name')) {
             throw 'Missing prerelease filter'
@@ -145,11 +157,11 @@ function Invoke-ReleaseScript([string]$Script, [hashtable]$Environment = @{}) {
     Set-TestFile $f.Summary ''
     Set-TestFile $f.Deleted ''
     $values = @{
-        TEST_UPSTREAM = $f.Upstream; UPSTREAM_TAG = 'v2.1.6'; API_ERROR = $null
+        TEST_UPSTREAM = $f.Upstream; UPSTREAM_TAG = 'v2.1.6'; UPSTREAM_ROWS = $null; API_ERROR = $null
         GITHUB_OUTPUT = $f.Output; GITHUB_STEP_SUMMARY = $f.Summary; TEST_DELETED = $f.Deleted
         SYNC_SOURCE = $null; RELEASE_TAG = $null; RELEASE_INPUT_TAG = $null; RELEASE_PRERELEASE = $null
         GH_REPO = $null; CURRENT_PRE_RELEASE_TAG = $null; TEST_READY = $null; TEST_PRERELEASES = $null
-        TEST_PUBLISHED = $null
+        TEST_PUBLISHED = $null; TEST_DRAFT = $null
     }
     foreach ($key in $Environment.Keys) { $values[$key] = $Environment[$key] }
     $saved = @{}
@@ -254,6 +266,23 @@ $tests['release source merges only the official tag and pushes main'] = {
     Assert-Contains (Invoke-Git $f.Fork log -1 --format=%s) "$upstreamName@v2.1.6"
     Assert-Equal (Get-ReleaseTags) ''
     Assert-Contains $summary 'push a tag such as v2.1.6F '
+}
+
+$tests['release source ignores previews labelled as full releases and sorts by publication time'] = {
+    $rows = @(
+        "2026-12-27T13:25:45Z`t2.1.7-pre2"
+        "2026-11-14T08:11:53Z`tv2.1.6"
+        "2026-12-26T10:43:06Z`tv2.1.7-pre"
+        "2026-10-01T09:00:00Z`t2.1.5.1"
+    )
+    $summary = Test-Sync 'release' @{ UPSTREAM_ROWS = $rows -join ',' }
+    Assert-Contains $summary 'v2.1.6F '
+    Assert-True (-not (Test-ForkFile 'development.txt')) 'A preview was merged.'
+}
+
+$tests['only preview releases are available'] = {
+    Assert-Contains (Test-Sync 'release' @{ UPSTREAM_TAG = 'v2.1.7-pre' }) 'no official release'
+    Assert-Equal (Get-RemoteMain) $f.Initial
 }
 
 $tests['release source suggests a fork number after a release'] = {
@@ -393,6 +422,15 @@ $tests['metadata prevents a second APK and fails closed on API errors'] = {
         Assert-Contains $result.Text 'already exists'
         Assert-Failed (Invoke-Metadata $tag $channel @{ API_ERROR = '403' })
     }
+}
+
+$tests['uploaded drafts are recoverable without re-tagging'] = {
+    Invoke-Git $f.Fork tag 2.1.6F.1 | Out-Null
+    $result = Invoke-Metadata '2.1.6F.1' 'false' @{ TEST_DRAFT = '2.1.6F.1' }
+    Assert-Failed $result
+    Assert-Contains $result.Text 'Unpublished draft'
+    Assert-Contains $result.Text 'publish the existing draft'
+    Assert-Succeeded (Invoke-Metadata '2.1.6F.1' 'false' @{ TEST_DRAFT = '2.1.6F.2' })
 }
 
 # Removing old prereleases

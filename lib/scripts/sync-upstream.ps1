@@ -25,10 +25,11 @@ git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
 if ($source -ceq 'release') {
-    # Only a published full release qualifies, never an un-released Git tag.
+    # Upstream sometimes publishes -pre and -pre2 as GitHub's Latest.
+    # Choose the most recently published numeric tag across all pages.
     $response = & {
         $PSNativeCommandUseErrorActionPreference = $false
-        gh api "repos/$upstreamRepo/releases/latest" --jq 'select(.draft == false and .prerelease == false) | .tag_name' 2>&1
+        gh api --paginate "repos/$upstreamRepo/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | [.published_at, .tag_name] | @tsv' 2>&1
     }
     if ($LASTEXITCODE -ne 0) {
         $message = ($response | ForEach-Object { "$_" }) -join "`n"
@@ -39,11 +40,15 @@ if ($source -ceq 'release') {
         [Console]::Error.WriteLine($message)
         exit 1
     }
-    $upstreamTag = "$($response | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })".Trim()
-    if ([string]::IsNullOrEmpty($upstreamTag)) {
+    $latest = $response |
+        Where-Object { $_ -is [string] -and $_ -cmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\tv?[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' } |
+        Sort-Object -Descending |
+        Select-Object -First 1
+    if (-not $latest) {
         Add-Summary 'Upstream has no official release yet.'
         exit 0
     }
+    $upstreamTag = $latest.Split("`t")[1]
     git fetch --no-tags $upstreamUrl "refs/tags/$upstreamTag"
     $upstreamCommit = git rev-parse 'FETCH_HEAD^{commit}'
     $label = "release $upstreamRepo@$upstreamTag"
