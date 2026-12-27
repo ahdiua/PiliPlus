@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:PiliPlus/services/thread_ripper/range_transfer.dart';
+
 /// Small, bounded probes select one URL; playback itself remains a direct read.
 class DirectCdnSelector {
   DirectCdnSelector({
@@ -74,9 +76,10 @@ class DirectCdnSelector {
       while (!finished && next < urls.length && generation == _generation) {
         final url = urls[next++];
         try {
-          final speed = await _probe(client, url).timeout(timeout);
-          if (!finished && generation == _generation)
+          final speed = await _probe(client, url);
+          if (!finished && generation == _generation) {
             successful.add((url: url, speed: speed));
+          }
         } catch (_) {
           // A failed or invalid candidate must not replace the manual URL.
         }
@@ -102,36 +105,37 @@ class DirectCdnSelector {
 
   Future<double> _probe(HttpClient client, Uri url) async {
     final clock = Stopwatch()..start();
-    final request = await client.getUrl(url);
-    request.followRedirects = false;
-    request.headers
-      ..set(HttpHeaders.rangeHeader, 'bytes=0-${sampleBytes - 1}')
-      ..set(HttpHeaders.acceptEncodingHeader, 'identity')
-      ..set(HttpHeaders.userAgentHeader, userAgent)
-      ..set(HttpHeaders.refererHeader, 'https://www.bilibili.com/');
-    try {
-      final response = await request.close();
-      final match = RegExp(r'^bytes 0-(\d+)/(\d+)$').firstMatch(
-        response.headers.value(HttpHeaders.contentRangeHeader) ?? '',
-      );
-      if (response.statusCode != 206 || match == null) {
-        throw const HttpException('Invalid probe range');
-      }
-      final total = int.parse(match[2]!);
-      final expected = total < sampleBytes ? total : sampleBytes;
-      if (expected <= 0 || int.parse(match[1]!) != expected - 1) {
-        throw const HttpException('Invalid probe length');
-      }
-      var received = 0;
-      await for (final bytes in response) {
+    var expected = 0;
+    var received = 0;
+    await RangeTransfer(timeout: timeout).read(
+      client,
+      url,
+      configure: (headers) {
+        headers
+          ..set(HttpHeaders.rangeHeader, 'bytes=0-${sampleBytes - 1}')
+          ..set(HttpHeaders.acceptEncodingHeader, 'identity')
+          ..set(HttpHeaders.userAgentHeader, userAgent)
+          ..set(HttpHeaders.refererHeader, 'https://www.bilibili.com/');
+      },
+      validate: (response) {
+        final match = RegExp(r'^bytes 0-(\d+)/(\d+)$').firstMatch(
+          response.headers.value(HttpHeaders.contentRangeHeader) ?? '',
+        );
+        if (response.statusCode != 206 || match == null) {
+          throw const HttpException('Invalid probe range');
+        }
+        final total = int.parse(match[2]!);
+        expected = total < sampleBytes ? total : sampleBytes;
+        if (expected <= 0 || int.parse(match[1]!) != expected - 1) {
+          throw const HttpException('Invalid probe length');
+        }
+      },
+      onData: (bytes) {
         received += bytes.length;
         if (received > expected) throw const HttpException('Oversized probe');
-      }
-      if (received != expected) throw const HttpException('Truncated probe');
-      return received * 1000000 / clock.elapsedMicroseconds.clamp(1, 1 << 62);
-    } catch (_) {
-      request.abort();
-      rethrow;
-    }
+      },
+    );
+    if (received != expected) throw const HttpException('Truncated probe');
+    return received * 1000000 / clock.elapsedMicroseconds.clamp(1, 1 << 62);
   }
 }

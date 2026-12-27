@@ -69,6 +69,19 @@ void main() {
     );
   });
 
+  test('a relay port does not follow a manual CDN switch', () {
+    const relay =
+        'https://edge.mcdn.bilivideo.cn:4483/upgcxcode/video.m4s?os=mcdn';
+    final url = VideoUtils.getCdnUrl(
+      [relay],
+      defaultCDNService: CDNService.ali,
+    );
+    expect(
+      url,
+      'https://upos-sz-mirrorali.bilivideo.com/upgcxcode/video.m4s?os=mcdn',
+    );
+  });
+
   test('Akamai hostname must match exactly', () {
     const lookalike =
         'https://upos-hz-mirrorakam.akamaized.net.example.com/video.m4s';

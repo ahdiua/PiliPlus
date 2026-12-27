@@ -65,13 +65,13 @@ void main() {
 
   test('video head scales a cold start only for slow connections', () {
     var now = 10000;
-    final auto = RipperAutoConcurrency(now: () => now);
-    auto.newSession();
+    final auto = RipperAutoConcurrency(now: () => now)..newSession();
     expect(auto.threads, 8);
     auto.videoHead(65536, const Duration(milliseconds: 100), 900000);
     expect(auto.threads, 8);
-    auto.newSession();
-    auto.videoHead(1, const Duration(milliseconds: 500), 900000);
+    auto
+      ..newSession()
+      ..videoHead(1, const Duration(milliseconds: 500), 900000);
     expect(auto.threads, 8);
     auto.videoHead(65536, const Duration(milliseconds: 470), 900000);
     expect(auto.threads, 16);
@@ -80,8 +80,9 @@ void main() {
     expect(auto.threads, 12);
     auto.newSession();
     expect(auto.threads, 8);
-    auto.pushback();
-    auto.videoHead(65536, const Duration(milliseconds: 470), 900000);
+    auto
+      ..pushback()
+      ..videoHead(65536, const Duration(milliseconds: 470), 900000);
     expect(auto.threads, 8);
   });
 
@@ -93,8 +94,9 @@ void main() {
     void run(int ms, int bytesPerSecond, {bool bound = true}) {
       for (var t = 0; t < ms; t += 250) {
         now += 250;
-        auto.networkBound(bound);
-        auto.delivered(bytesPerSecond ~/ 4);
+        auto
+          ..networkBound(bound)
+          ..delivered(bytesPerSecond ~/ 4);
       }
     }
 

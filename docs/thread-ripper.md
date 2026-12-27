@@ -6,7 +6,7 @@
 ## 使用与设置记忆
 
 - **单 CDN 直连**：默认继续使用原来保存的 CDN。原 `CDNService` 和
-  「音频不跟随 CDN 设置」保持独立，不会被测速或 BTR 自动写入。
+  「直连时音频不跟随 CDN 设置」保持独立，不会被测速或 BTR 自动写入。这个音频选项只控制直连模式。BTR 模式下，两条轨道都参与调度。
 - **直连 CDN 自动优选**：默认关闭。开启后，对当前视频最多四个不同节点探测，
   同时最多两个请求，每个最多 128 KiB，整次最多等待 1.2 秒。
   选择一个有效节点交给播放器直连；失败时使用原来保存的地址。
@@ -72,7 +72,7 @@
 开关均保留；若直连自动优选关闭，则恢复保存的单 CDN；若用户单独开启过优选，
 则回到优选一个节点进行直连的模式。
 
-画质切换、换视频、拖到缓存外和退出时会取消不再需要的请求。
+画质切换、换视频、拖到缓存外和退出时会取消不再需要的请求。响应头到达后会取消正文流，单次请求最多 15 秒，连续 4 秒没有数据也会结束该次请求。节点重试会另外计时。仅当首个探测完整返回后才确认文件总长度。
 暂停和后台播放由播放器原有缓存读取行为控制，不在缓存已满足时主动下载整个文件。
 本地 HTTP 服务仅监听 `127.0.0.1` 随机端口，路径含随机会话标识。
 
@@ -88,7 +88,7 @@
 Flutter 环境可运行：
 
 ```text
-flutter test test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test/playback_network_test.dart test/fork_settings_test.dart
+flutter test test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test/playback_network_test.dart test/fork_settings_test.dart test/btr_info_panel_test.dart test/playback_metadata_test.dart
 ```
 
 只有 Dart SDK 时，可在 Windows 运行：

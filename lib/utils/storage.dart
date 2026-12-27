@@ -11,6 +11,7 @@ import 'package:PiliPlus/utils/accounts/account_type_adapter.dart';
 import 'package:PiliPlus/utils/accounts/cookie_jar_adapter.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/set_int_adapter.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:hive_ce/hive.dart';
@@ -97,8 +98,30 @@ abstract final class GStorage {
   static Future<List<void>> importAllJsonSettings(
     Map<String, dynamic> map,
   ) {
-    final settingJson = map[setting.name];
+    final rawSettings = map[setting.name];
     final videoJson = map[video.name];
+    if (rawSettings is! Map || videoJson is! Map) {
+      throw const FormatException('Invalid settings backup');
+    }
+    // Imported JSON can contain nulls, string booleans or floating point
+    // numbers. Drop invalid options before Hive and the switch widgets see
+    // them, so they use their normal defaults.
+    final settingJson = Map.of(rawSettings);
+    for (final key in const [
+      SettingBoxKey.directCdnAuto,
+      SettingBoxKey.adaptivePlaybackBuffer,
+      SettingBoxKey.threadRipperEnabled,
+      SettingBoxKey.threadRipperOverseas,
+      SettingBoxKey.threadRipperAutoConcurrency,
+      SettingBoxKey.threadRipperEpisodeEnabled,
+      SettingBoxKey.disableAudioCDN,
+    ]) {
+      if (settingJson[key] is! bool) settingJson.remove(key);
+    }
+    final threads = settingJson[SettingBoxKey.threadRipperConcurrency];
+    if (threads is! int || !Pref.threadRipperConcurrencyValues.contains(threads)) {
+      settingJson.remove(SettingBoxKey.threadRipperConcurrency);
+    }
     return Future.wait([
       setting.clear().whenComplete(() => setting.putAll(settingJson)),
       video.clear().whenComplete(() => video.putAll(videoJson)),

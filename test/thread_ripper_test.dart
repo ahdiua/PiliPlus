@@ -26,11 +26,13 @@ void main() {
       history: history,
     ).startupCandidates();
     expect(startup(), pool);
-    history.success(fast.host, 65536, const Duration(milliseconds: 100), 30);
-    history.success(alternate.host, 65536, const Duration(milliseconds: 300), 150);
+    history
+      ..success(fast.host, 65536, const Duration(milliseconds: 100), 30)
+      ..success(alternate.host, 65536, const Duration(milliseconds: 300), 150);
     expect(startup(), [fast, alternate, original]);
-    history.failure(fast.host, 403);
-    history.failure(fast.host, 410);
+    history
+      ..failure(fast.host, 403)
+      ..failure(fast.host, 410);
     expect(startup().first, fast);
     history.failure(fast.host, 429);
     expect(startup().first, alternate);
@@ -60,8 +62,7 @@ void main() {
   });
 
   test('node speed uses a rolling second and falls to zero while idle', () {
-    final meter = RipperNodeMeter();
-    meter.add(1000, 100);
+    final meter = RipperNodeMeter()..add(1000, 100);
     expect(meter.speed(1000), 1000);
     meter.add(300, 1100);
     expect(meter.speed(1500), 800);
@@ -315,8 +316,7 @@ void main() {
     final resolver = RipperCdnResolver(
       urls,
       now: () => now.add(Duration(microseconds: tick++)),
-    );
-    resolver.recordSuccess(urls.first, 100000);
+    )..recordSuccess(urls.first, 100000);
     now = now.add(const Duration(seconds: 90, microseconds: -2));
     final assignments = RipperAssignments();
     expect(assignments.assign(urls, resolver, 4), hasLength(4));
@@ -615,8 +615,9 @@ void main() {
         }
       } else if (state.aheadSeconds >= startSeconds ||
           (state.ended && state.received > state.played)) {
-        state.playing = true;
-        state.startedAt ??= now;
+        state
+          ..playing = true
+          ..startedAt ??= now;
       }
       if (state.aheadSeconds > maxSeconds) {
         if (!subscription.isPaused) subscription.pause();
@@ -1118,8 +1119,9 @@ void main() {
         final socket = await request.response.detachSocket(writeHeaders: false);
         addTearDown(socket.destroy);
         socket.done.ignore();
-        socket.listen(null, onError: (Object _) {}, onDone: closed.complete);
-        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 888888\r\n\r\nx');
+        socket
+          ..listen(null, onError: (Object _) {}, onDone: closed.complete)
+          ..write('HTTP/1.1 200 OK\r\nContent-Length: 888888\r\n\r\nx');
         await socket.flush();
       });
       return Uri.parse('http://127.0.0.1:${server.port}/hanging');

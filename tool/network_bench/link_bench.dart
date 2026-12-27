@@ -100,11 +100,18 @@ class Play {
 
 Future<void> main(List<String> args) async {
   // seconds videoRate perConnectionB [modes] [linkRate] [perConnectionA]
-  final seconds = args.isNotEmpty ? int.parse(args[0]) : 20;
-  final videoRate = args.length > 1 ? double.parse(args[1]) : 550000.0;
+  String? arg(int i) => args.length > i && args[i] != '-' ? args[i] : null;
+  final seconds = int.parse(arg(0) ?? '20');
+  final videoRate = double.parse(arg(1) ?? '550000');
   // Node b also limits every connection to this many bytes per second.
-  int? cap(int i) =>
-      args.length > i && args[i] != '-' ? int.parse(args[i]) : null;
+  int? cap(int i) {
+    final value = arg(i);
+    if (value == null) return null;
+    final parsed = int.parse(value);
+    if (parsed <= 0) throw ArgumentError('Argument ${i + 1} must be positive');
+    return parsed;
+  }
+
   final slowNode = cap(2);
   final modes = args.length > 3 && args[3] != '-'
       ? args[3].split(',')
@@ -112,8 +119,14 @@ Future<void> main(List<String> args) async {
   final linkRate = cap(4) ?? 1250000;
   final nodeA = cap(5);
   final repeats = cap(6) ?? 1;
-  if (seconds <= 0 || videoRate <= 0 || repeats < 1 || linkRate <= 0) {
-    throw ArgumentError('Duration, rates and repetitions must be positive');
+  if (seconds <= 0 || !videoRate.isFinite || videoRate <= 0) {
+    throw ArgumentError('Duration and video rate must be positive and finite');
+  }
+  final modePattern = RegExp(r'^(fixed8|fixed16|legacy|auto)(\+deadline)?$');
+  if (modes.any((mode) => !modePattern.hasMatch(mode))) {
+    throw ArgumentError(
+      'Expected fixed8, fixed16, legacy or auto, optionally +deadline',
+    );
   }
   // Include the cache and proxy read-ahead. Generate only requested ranges.
   int length(double rate) => ((seconds + 10) * rate).ceil() + (16 << 20);
@@ -259,9 +272,9 @@ Future<void> main(List<String> args) async {
       final delivered = plays.fold(0, (n, p) => n + p.received);
       (starts[mode] ??= []).add(startedAt!.inMilliseconds);
       (stallsMs[mode] ??= []).add(stalledMs);
-      print(
+      stdout.writeln(
         '$mode: start ${startedAt?.inMilliseconds} ms, stalls $stalls '
-        '(${stalledMs} ms), '
+        '($stalledMs ms), '
         'delivered ${(delivered / 1048576).toStringAsFixed(1)} MiB, '
         'link sent ${(link.sent / 1048576).toStringAsFixed(1)} MiB, '
         'requests ${media.length}, copies $copies'
@@ -289,7 +302,7 @@ Future<void> main(List<String> args) async {
     }
 
     for (final mode in modes) {
-      print(
+      stdout.writeln(
         '$mode ($repeats runs) median/P95 start ${summary(starts[mode]!)}, stalls ${summary(stallsMs[mode]!)}',
       );
     }

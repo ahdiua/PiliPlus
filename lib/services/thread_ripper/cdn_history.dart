@@ -16,10 +16,10 @@ class RipperCdnHistory {
     final now = _now();
     final old = _hosts.remove(host);
     if (_hosts.length >= capacity) _hosts.remove(_hosts.keys.first);
-    final entry = old != null && now.difference(old.at) < ttl
+    final entry = (old != null && now.difference(old.at) < ttl
         ? old
-        : _Host(now);
-    entry.at = now;
+        : _Host(now))
+      ..at = now;
     return _hosts[host] = entry;
   }
 
@@ -37,8 +37,7 @@ class RipperCdnHistory {
   void failure(String host, int status, {bool timeout = false}) {
     // A particular signature expiring says nothing about the host.
     if (status == 403 || status == 410) return;
-    final h = _touch(host);
-    h.reliability *= status == 412 || status == 429
+    _touch(host).reliability *= status == 412 || status == 429
         ? .25
         : timeout
         ? .5
