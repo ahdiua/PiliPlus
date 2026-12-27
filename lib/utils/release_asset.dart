@@ -28,8 +28,20 @@ AndroidReleaseAsset? latestArm64Apk(List<dynamic> assets) {
 
 typedef ReleaseDownloads = ({int? versionCode, Map<String, String> urls});
 
-/// Filter before showing an update. The Android job can publish a release
-/// without any of the independently built desktop or iOS packages.
+// Desktop packages are built before the joint release is published. A
+// matching tag must not prompt the user to install the same build again.
+bool isDesktopReleaseCurrent({
+  required String installedName,
+  required int builtAt,
+  required Map release,
+}) =>
+    installedName == release['tag_name'] ||
+    builtAt >=
+        DateTime.parse(release['published_at'] ?? release['created_at'])
+                .millisecondsSinceEpoch ~/
+            1000;
+
+/// Older releases can lack Windows files. Filter before prompting.
 ReleaseDownloads? compatibleDownloads(
   List<dynamic> assets, {
   required String platform,

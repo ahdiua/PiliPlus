@@ -3,6 +3,22 @@ import 'package:PiliPlus/utils/release_asset.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Windows does not offer its own release after a delayed publish', () {
+    final release = {
+      'tag_name': '2.2.2F',
+      'published_at': '2026-12-28T00:10:00Z',
+    };
+    bool current(String name, int minute) => isDesktopReleaseCurrent(
+      installedName: name,
+      builtAt:
+          DateTime.utc(2026, 12, 28, 0, minute).millisecondsSinceEpoch ~/ 1000,
+      release: release,
+    );
+    expect(current('2.2.2F', 0), isTrue);
+    expect(current('2.2.2F-pre', 0), isFalse);
+    expect(current('2.2.2F.1-pre', 20), isTrue);
+  });
+
   test('only installs available for this platform and ABI are offered', () {
     Map<String, Object> asset(String name) => {
       'name': name,

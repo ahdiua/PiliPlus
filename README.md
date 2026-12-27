@@ -226,7 +226,7 @@
 
 ## 下载
 
-从 [本 fork 的 Releases](https://github.com/ahdiua/PiliPlus/releases) 下载带 BTR 的 Android ARM64 安装包。其他平台可自行编译，或使用[上游原版](https://github.com/bggRGjQaUbCoE/PiliPlus/releases)。
+从 [本 fork 的 Releases](https://github.com/ahdiua/PiliPlus/releases) 下载带 BTR 的 Android ARM64 APK、Windows x64 安装版 EXE 或便携版 ZIP。其他平台可自行编译，或使用[上游原版](https://github.com/bggRGjQaUbCoE/PiliPlus/releases)。
 
 本 fork 的 App 更新检查只检查[正式 Release](https://github.com/ahdiua/PiliPlus/releases/latest)。发布由手动推送的 tag 触发，格式为「上游版本 + `F` + 可选的 fork 序号」，例如 `2.2.1F`、`2.2.1F.1`；末尾加 `-pre` 即为预发布版。同步上游需在 Actions 中手动运行 **Sync upstream**，它只合并代码、推送 `main`，不会发布。详情见[发布策略](docs/releases.md)。
 

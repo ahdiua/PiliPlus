@@ -27,7 +27,8 @@ tag 格式为「上游版本 + `F` + 可选的 fork 序号 + 可选的 `-pre`」
   - tag 中的前三段版本与该提交 `pubspec.yaml` 的版本一致。上游的第四段不在 pubspec 里，
     例如 `2.2.0.1F` 对应的 pubspec 是 `2.2.0`；
   - 该提交已经在 `main` 上。请先推送 `main`，再推送 tag。
-- 构建或上传失败且没有完整 APK 时，可以在 Actions 重新运行 **Release**。如果 APK 已上传但正式版仍为草稿，工作流会提示核对草稿。确认标签、提交和附件无误后，直接在 Releases 发布已有草稿，避免重复打包。
+- Android ARM64 和 Windows x64 会检出同一个提交并行构建。两个任务都成功后，发布任务核对 APK、Windows 安装版 EXE 和便携 ZIP 的版本与内容，再一次性发布到同一个 Release。
+- 构建失败时可以在 Actions 重跑失败的任务。如果上传中断且已留下带有 APK 的草稿，工作流会提示核对草稿。确认标签、提交和三个附件都正确后，再在 Releases 发布已有草稿。
 - 同一个 tag 只发布一次。发布队列会在构建前检查该 tag，有已上传且非空的 ARM64 APK 时停止构建。需要重新发布时，换一个新序号。
 
 ## 同步上游
@@ -56,7 +57,7 @@ tag 格式为「上游版本 + `F` + 可选的 fork 序号 + 可选的 `-pre`」
   更新检查也要从文件名读取 `versionCode`。
 - 新预发布的 ARM64 APK 上传成功后，才删除其他已发布的预发布版及其 tag。
   正式版和未发布的草稿不删除；构建或上传失败时保留旧预发布。
-- Android 构建共用一个发布队列，通过 GitHub Actions 的 `queue: max` 保留多个等待中的标签。桌面等平台的工作流只能手动运行，仍沿用原版本编号。
+- Android 与 Windows 共同使用一个发布队列，通过 GitHub Actions 的 `queue: max` 保留多个等待中的标签。Windows 保留按提交数量编号的文件名，关于页显示 fork 标签。手动运行 **Build for Windows x64** 只生成 Actions 构建产物，不会发布。其余平台仍为手动构建。
 
 ## 旧 tag
 

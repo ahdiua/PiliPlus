@@ -8,17 +8,25 @@ on:
         required: false
         default: ""
         type: string
+      ref:
+        description: "Validated commit for a tag release"
+        required: true
+        type: string
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-windows-app:
-    name: Release Windows x64
+    name: Build Windows x64
     runs-on: windows-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Install unzip
         run: choco install unzip -y
@@ -32,7 +40,7 @@ jobs:
       - name: Add fastforge and Inno Setup
         run: |
           dart pub global activate fastforge
-          choco install innosetup
+          choco install innosetup -y
 
       - name: Add Chinese language file for Inno Setup
         run: |
@@ -40,6 +48,8 @@ jobs:
         shell: pwsh
 
       - name: Set and Extract version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
         shell: pwsh
         run: lib/scripts/build.ps1
 
@@ -51,38 +61,22 @@ jobs:
         run: |
           fastforge package --platform windows --targets exe --flutter-build-args="dart-define-from-file=pili_release.json,no-pub" --skip-clean
 
-      - name: Prepare Upload
-        run: |
-          mkdir -p Release/PiliPlus-Win
-          mkdir -p PiliPlus-Win-Setup
-          mv build/windows/x64/runner/Release/* Release/PiliPlus-Win/
-          mv dist/**/*.exe PiliPlus-Win-Setup/PiliPlus_windows_${{env.version}}_x64_setup.exe
-
-      - name: Compress
-        run: |
-          Compress-Archive -Path "Release/PiliPlus-Win" -DestinationPath "PiliPlus_windows_${{env.version}}_x64_portable.zip"
+      - name: Prepare installer and portable ZIP
         shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -Path 'dist/*/*.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one installer, found $($installers.Count)" }
+          $out = New-Item -ItemType Directory -Path 'release-assets'
+          $base = Join-Path $out.FullName "PiliPlus_windows_${env:version}_x64"
+          Copy-Item -LiteralPath $installers[0].FullName -Destination "${base}_setup.exe"
+          Copy-Item -LiteralPath 'build/windows/x64/runner/Release' -Destination 'PiliPlus-Win' -Recurse
+          Compress-Archive -LiteralPath 'PiliPlus-Win' -DestinationPath "${base}_portable.zip"
 
-      - name: Release
-        if: ${{ github.event.inputs.tag != '' }}
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.event.inputs.tag }}
-          name: ${{ github.event.inputs.tag }}
-          files: |
-            PiliPlus_windows_*.zip
-            PiliPlus-Win-Setup/PiliPlus_windows_*.exe
-
-      - name: Upload windows file release
+      - name: Upload Windows packages
         uses: actions/upload-artifact@v7
         with:
-          archive: false
-          name: Windows-file-x64-release
-          path: PiliPlus_windows_*.zip
-
-      - name: Upload windows setup release
-        uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          name: Windows-setup-x64-release
-          path: PiliPlus-Win-Setup/PiliPlus_windows_*.exe
+          name: release-windows-x64
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true

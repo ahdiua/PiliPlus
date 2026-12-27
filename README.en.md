@@ -39,7 +39,7 @@ See [CDN selection, playback buffering, and BTR](docs/thread-ripper.md) (Chinese
 
 ## Download
 
-Download the Android ARM64 build with BTR from [this fork's releases](https://github.com/ahdiua/PiliPlus/releases). For other platforms, build locally or use an [upstream release](https://github.com/bggRGjQaUbCoE/PiliPlus/releases).
+Download the Android ARM64 APK, Windows x64 installer, or portable Windows x64 ZIP with BTR from [this fork's releases](https://github.com/ahdiua/PiliPlus/releases). For other platforms, build locally or use an [upstream release](https://github.com/bggRGjQaUbCoE/PiliPlus/releases).
 
 This fork's in-app update checks use only the [latest official release](https://github.com/ahdiua/PiliPlus/releases/latest). Releases are published by pushing a tag by hand: the upstream version, `F`, and an optional fork release number, for example `2.2.1F` or `2.2.1F.1`; append `-pre` for a prerelease. To sync upstream, manually run **Sync upstream** in Actions; it only merges and pushes `main` and never publishes. See the [release policy](docs/releases.md) (Chinese).
 

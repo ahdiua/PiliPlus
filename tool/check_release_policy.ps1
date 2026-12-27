@@ -433,6 +433,52 @@ $tests['uploaded drafts are recoverable without re-tagging'] = {
     Assert-Succeeded (Invoke-Metadata '2.1.6F.1' 'false' @{ TEST_DRAFT = '2.1.6F.2' })
 }
 
+# Both builds must be complete before any publish or prerelease cleanup.
+$tests['only a matching Android and Windows release set may be published'] = {
+    $dir = Join-Path $f.Root 'packages'
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $check = Join-Path $scripts 'check-release-assets.ps1'
+    $short = $f.Initial.Substring(0, 9)
+    $apk = Join-Path $dir "PiliPlus_android_2.1.6-$short+123_arm64-v8a.apk"
+    $exe = Join-Path $dir 'PiliPlus_windows_2.1.6+42_x64_setup.exe'
+    $zip = Join-Path $dir 'PiliPlus_windows_2.1.6+42_x64_portable.zip'
+    function New-TestArchive([string]$Path, [string[]]$Entries) {
+        $archive = [System.IO.Compression.ZipFile]::Open($Path, 'Create')
+        try {
+            foreach ($name in $Entries) {
+                $entry = $archive.CreateEntry($name).Open()
+                try { $entry.WriteByte(1) } finally { $entry.Dispose() }
+            }
+        }
+        finally { $archive.Dispose() }
+    }
+    function Assert-PackagesRejected([string]$Reason) {
+        try { & $check -Directory $dir -Commit $f.Initial | Out-Null }
+        catch {
+            Assert-Contains $_.Exception.Message $Reason
+            return
+        }
+        throw "Expected rejection: $Reason"
+    }
+    New-TestArchive $apk @('AndroidManifest.xml', 'lib/arm64-v8a/libapp.so')
+    Set-TestFile $exe 'MZ'
+    Assert-PackagesRejected 'three nonempty'
+    New-TestArchive $zip @('PiliPlus-Win/piliplus.exe', 'PiliPlus-Win/flutter_windows.dll')
+    Assert-PackagesRejected 'data/app.so'
+    $archive = [System.IO.Compression.ZipFile]::Open($zip, 'Update')
+    try {
+        $entry = $archive.CreateEntry('PiliPlus-Win/data/app.so').Open()
+        try { $entry.WriteByte(1) } finally { $entry.Dispose() }
+    }
+    finally { $archive.Dispose() }
+    & $check -Directory $dir -Commit $f.Initial | Out-Null
+    Set-TestFile $exe 'invalid'
+    Assert-PackagesRejected 'MZ header'
+    Set-TestFile $exe 'MZ'
+    Rename-Item -LiteralPath $zip -NewName 'PiliPlus_windows_2.1.6+43_x64_portable.zip'
+    Assert-PackagesRejected 'matching portable archive'
+}
+
 # Removing old prereleases
 
 $tests['cleanup keeps prereleases until the new APK is uploaded'] = {

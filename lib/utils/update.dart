@@ -69,10 +69,11 @@ abstract final class Update {
       }
       final isLatest = downloads.versionCode != null
           ? BuildConfig.versionCode >= downloads.versionCode!
-          : BuildConfig.buildTime >=
-                DateTime.parse(data['published_at'] ?? data['created_at'])
-                        .millisecondsSinceEpoch ~/
-                    1000;
+          : isDesktopReleaseCurrent(
+              installedName: BuildConfig.versionName,
+              builtAt: BuildConfig.buildTime,
+              release: data,
+            );
       if (isLatest) {
         if (!isAuto) {
           SmartDialog.showToast('已是最新版本');
