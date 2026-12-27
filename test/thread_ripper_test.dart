@@ -9,6 +9,7 @@ import 'package:PiliPlus/services/thread_ripper/cdn_history.dart';
 import 'package:PiliPlus/services/thread_ripper/cdn_resolver.dart';
 import 'package:PiliPlus/services/thread_ripper/network_stats.dart';
 import 'package:PiliPlus/services/thread_ripper/range_proxy.dart';
+import 'package:PiliPlus/services/thread_ripper/range_transfer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -307,6 +308,21 @@ void main() {
     }
   });
 
+  test('an expiring speed sample cannot empty the weighted pool', () {
+    var now = DateTime.utc(2026);
+    var tick = 0;
+    final urls = [Uri.https('a.test', '/v'), Uri.https('b.test', '/v')];
+    final resolver = RipperCdnResolver(
+      urls,
+      now: () => now.add(Duration(microseconds: tick++)),
+    );
+    resolver.recordSuccess(urls.first, 100000);
+    now = now.add(const Duration(seconds: 90, microseconds: -2));
+    final assignments = RipperAssignments();
+    expect(assignments.assign(urls, resolver, 4), hasLength(4));
+    expect(assignments.assign(urls, resolver, 4).toSet(), urls.toSet());
+  });
+
   test('custom nodes restrict both synthesized URLs and originals', () {
     final urls = RipperCdnResolver.candidates(
       [
@@ -379,6 +395,7 @@ void main() {
           final (start, end) = range;
           requests.add((request.uri.path, start, end));
           if (request.uri.path == '/forbidden' ||
+              request.uri.query == 'sign=mirror' ||
               (request.uri.path == '/expiring' && start >= 400000)) {
             response.statusCode = 403;
             await response.close();
@@ -395,7 +412,9 @@ void main() {
             return;
           }
           response.statusCode = 206;
-          final reportedTotal = request.uri.path == '/changed' && start > 0
+          final reportedTotal =
+              (request.uri.path == '/changed' && start > 0) ||
+                  request.uri.path == '/short-wrong-total'
               ? source.length + 100
               : source.length;
           final reportedStart = request.uri.path == '/wrong'
@@ -471,7 +490,8 @@ void main() {
             await response.close();
             return;
           }
-          if (request.uri.path == '/short') {
+          if (request.uri.path == '/short' ||
+              request.uri.path == '/short-wrong-total') {
             body = body.sublist(0, body.length ~/ 2);
           }
           if (request.uri.path == '/large') {
@@ -671,6 +691,7 @@ void main() {
     '/ignored',
     '/wrong',
     '/short',
+    '/short-wrong-total',
     '/large',
     '/changed',
   ]) {
@@ -1035,12 +1056,41 @@ void main() {
       expect(refused, 0);
     });
 
+    Future<Uri> secondNode() async {
+      final other = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      other.listen((request) {
+        request.response.statusCode = 410;
+        request.response.close().ignore();
+      });
+      addTearDown(() => other.close(force: true));
+      return Uri.parse('http://127.0.0.1:${other.port}/gone');
+    }
+
+    test('a mirror signature is not a refusal of the original', () async {
+      // Check a seek with a healthy original after an initial metadata race.
+      final valid = endpoint('/seek?sign=original');
+      final media = proxy.registerCandidates(
+        [valid, endpoint('/seek?sign=mirror'), await secondNode()],
+        originals: [valid],
+      );
+      expect((await fetch(media, range: 'bytes=0-99')).$1.statusCode, 206);
+      expect(
+        (await fetch(media, range: 'bytes=100000-100099')).$1.statusCode,
+        206,
+      );
+      expect(refused, 0);
+    });
+
     test('refusals are reported before the request gives up', () async {
       // mpv cancels a request by reconnecting after 5 s without data, while
       // trying every node in turn can take longer.
       unawaited(
         fetch(
-          register(['/forbidden', '/gone', '/jam']),
+          proxy.registerCandidates([
+            endpoint('/forbidden'),
+            await secondNode(),
+            endpoint('/jam'),
+          ]),
         ).then((_) {}, onError: (Object _) {}),
       );
       await Future<void>.delayed(const Duration(seconds: 1));
@@ -1056,6 +1106,60 @@ void main() {
       );
       expect(refused, 1);
     });
+  });
+
+  group('HTTP response lifetime', () {
+    // The server never finishes the response. Observe the socket, not just
+    // the local active counter, to verify the client really disconnects.
+    Future<Uri> hanging(Completer<void> closed) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        addTearDown(socket.destroy);
+        socket.done.ignore();
+        socket.listen(null, onError: (Object _) {}, onDone: closed.complete);
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 888888\r\n\r\nx');
+        await socket.flush();
+      });
+      return Uri.parse('http://127.0.0.1:${server.port}/hanging');
+    }
+
+    for (final scenario in ['cancel', 'timeout', 'invalid headers']) {
+      test('releases the server connection on $scenario', () async {
+        final closed = Completer<void>();
+        final url = await hanging(closed);
+        final first = Completer<void>();
+        final transfer = RangeTransfer(
+          timeout: scenario == 'timeout'
+              ? const Duration(milliseconds: 500)
+              : const Duration(seconds: 10),
+        );
+        final read = transfer.read(
+          client,
+          url,
+          configure: (_) {},
+          validate: (response) {
+            if (scenario == 'invalid headers' && response.statusCode != 206) {
+              throw const HttpException('Range was ignored');
+            }
+          },
+          onData: (_) => first.complete(),
+        );
+        final check = expectLater(
+          read,
+          scenario == 'timeout'
+              ? throwsA(isA<TimeoutException>())
+              : throwsA(isA<HttpException>()),
+        );
+        if (scenario != 'invalid headers') {
+          await first.future.timeout(const Duration(seconds: 2));
+          if (scenario == 'cancel') transfer.cancel();
+        }
+        await check.timeout(const Duration(seconds: 2));
+        await closed.future.timeout(const Duration(seconds: 2));
+      });
+    }
   });
 
   group('a shared, capped link', () {

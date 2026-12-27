@@ -10,6 +10,7 @@ import 'package:PiliPlus/services/thread_ripper/auto_concurrency.dart';
 import 'package:PiliPlus/services/thread_ripper/cdn_history.dart';
 import 'package:PiliPlus/services/thread_ripper/cdn_resolver.dart';
 import 'package:PiliPlus/services/thread_ripper/network_stats.dart';
+import 'package:PiliPlus/services/thread_ripper/range_transfer.dart';
 
 class RipperRangeProxy {
   RipperRangeProxy({
@@ -40,13 +41,14 @@ class RipperRangeProxy {
   // cancels that request. When the region excludes all original URLs,
   // mirror refusals alone do not prove the signed URL has expired.
   void _refused(_Track track, Uri url) {
-    String node(Uri url) => '${url.host}:${url.port}${url.path}';
-    final nodes = track.refusedBy..add(node(url));
-    if (!track.resolver.originals.any((u) => nodes.contains(node(u)))) {
-      return;
-    }
-    if (_closed ||
-        nodes.length < min(2, track.resolver.urls.map(node).toSet().length)) {
+    if (_closed) return;
+    // A mirror can have the same host and path as an original but a
+    // different signature. Count endpoints, and verify originals separately.
+    final refused = track.refusedBy..add(url);
+    final originals = track.resolver.originals;
+    if (!originals.any(refused.contains)) return;
+    if (refused.map((u) => u.authority).toSet().length < 2 &&
+        (track.hasMultipleNodes || !originals.every(refused.contains))) {
       return;
     }
     final now = DateTime.now();
@@ -485,15 +487,14 @@ class RipperRangeProxy {
       queue: queue,
       deadline: deadline,
     );
-    HttpClientRequest? request;
+    final transfer = RangeTransfer();
+    job._listeners.add(transfer.cancel);
     final meter = _meters[url.host]!;
     meter.active++;
     final clock = Stopwatch()..start();
     receiving?.clock = clock;
-    Timer? attemptTimer;
     int status = 0;
     int received = 0;
-    bool completed = false;
     try {
       job.check();
       // Take a snapshot only after obtaining a slot: the primary may have made
@@ -509,69 +510,64 @@ class RipperRangeProxy {
         }
       }
       receiving?.wanted = end - start + 1;
-      // Like upstream, one first-byte timeout covers connecting and the
-      // response head together.
-      const firstByte = Duration(milliseconds: 5500);
-      request = await _client.getUrl(url).timeout(firstByte);
-      job.check();
-      job.requests.add(request);
-      attemptTimer = Timer(const Duration(seconds: 15), () {
-        request?.abort(const HttpException('Range attempt timed out'));
-      });
-      request.headers
-        ..set(HttpHeaders.rangeHeader, 'bytes=$start-$end')
-        ..set(HttpHeaders.acceptEncodingHeader, 'identity')
-        ..set(HttpHeaders.userAgentHeader, userAgent)
-        ..set(HttpHeaders.refererHeader, referer);
-      final response = await request.close().timeout(firstByte - clock.elapsed);
-      final headMs = clock.elapsedMicroseconds / 1000;
-      _headMs = _headMs == 0 ? headMs : _headMs * .7 + headMs * .3;
-      status = response.statusCode;
-      final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(
-        response.headers.value(HttpHeaders.contentRangeHeader) ?? '',
-      );
-      if (clip && match != null) {
-        // A probe may reach past the end of a file shorter than itself; the
-        // CDN then sends the bytes that exist.
-        final last = int.parse(match[3]!) - 1;
-        if (int.parse(match[2]!) == last && last < end) end = last;
-      }
-      if (response.statusCode != 206 ||
-          match == null ||
-          int.parse(match[1]!) != start ||
-          int.parse(match[2]!) != end) {
-        throw const HttpException('Invalid CDN Range response');
-      }
-      final total = int.parse(match[3]!);
-      if (total <= end || (track.total != null && total != track.total)) {
-        throw const HttpException('Inconsistent CDN resource length');
-      }
-      // Establish resource identity before retaining a partial response.
-      track.total ??= total;
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 4))) {
-        job.check();
-        received += chunk.length;
-        meter.add(chunk.length, _clock.elapsedMilliseconds);
-        _receivedBytes += chunk.length;
-        if (resume != null) {
-          final covered = (receiving?.base?.length ?? 0) + received;
-          final unique = max(0, covered - resume.covered);
-          _duplicateBytes += chunk.length - unique;
-          resume.covered += unique;
-        }
-        autoConcurrency?.activity();
-        bytes.add(chunk);
-        if (bytes.length > end - start + 1) {
-          receiving?.chunks.clear();
-          throw const HttpException('Oversized CDN Range body');
-        }
-        receiving?.add(chunk, clock.elapsedMilliseconds);
-      }
+      late int total;
+      late double headMs;
+      await transfer.read(
+        _client,
+        url,
+        configure: (headers) {
+          headers
+            ..set(HttpHeaders.rangeHeader, 'bytes=$start-$end')
+            ..set(HttpHeaders.acceptEncodingHeader, 'identity')
+            ..set(HttpHeaders.userAgentHeader, userAgent)
+            ..set(HttpHeaders.refererHeader, referer);
+        },
+        validate: (response) {
+          headMs = clock.elapsedMicroseconds / 1000;
+          _headMs = _headMs == 0 ? headMs : _headMs * .7 + headMs * .3;
+          status = response.statusCode;
+          final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(
+            response.headers.value(HttpHeaders.contentRangeHeader) ?? '',
+          );
+          if (status != 206 || match == null) {
+            throw const HttpException('Invalid CDN Range response');
+          }
+          total = int.parse(match[3]!);
+          // A metadata request can extend beyond the end of a short file.
+          if (clip) end = min(end, total - 1);
+          if (end < start ||
+              int.parse(match[1]!) != start ||
+              int.parse(match[2]!) != end) {
+            throw const HttpException('Invalid CDN Range response');
+          }
+          if (total <= end || (track.total != null && total != track.total)) {
+            throw const HttpException('Inconsistent CDN resource length');
+          }
+        },
+        onData: (chunk) {
+          received += chunk.length;
+          meter.add(chunk.length, _clock.elapsedMilliseconds);
+          _receivedBytes += chunk.length;
+          if (resume != null) {
+            final covered = (receiving?.base?.length ?? 0) + received;
+            final unique = max(0, covered - resume.covered);
+            _duplicateBytes += chunk.length - unique;
+            resume.covered += unique;
+          }
+          autoConcurrency?.activity();
+          bytes.add(chunk);
+          if (bytes.length > end - start + 1) {
+            receiving?.chunks.clear();
+            throw const HttpException('Oversized CDN Range body');
+          }
+          receiving?.add(chunk, clock.elapsedMilliseconds);
+        },
+      );
+      job.check();
       if (bytes.length != end - start + 1) {
         throw const HttpException('Truncated CDN Range body');
       }
-      completed = true;
       meter.successful = true;
       track.refusedBy.clear();
       if (!track.isAudio && (clip || priority >= 220)) {
@@ -586,8 +582,8 @@ class RipperRangeProxy {
       return _Piece(result.takeBytes(), total, url);
     } catch (error) {
       if (receiving != null) resume?.keep(receiving.snapshot());
-      if (status == 403 || status == 410) _refused(track, url);
       if (!job.cancelled) {
+        if (status == 403 || status == 410) _refused(track, url);
         history?.failure(url.host, status, timeout: error is TimeoutException);
         track.resolver.failure(url, status: status, received: received);
         if (status == 412 || status == 429) {
@@ -604,9 +600,7 @@ class RipperRangeProxy {
       rethrow;
     } finally {
       meter.active--;
-      attemptTimer?.cancel();
-      if (!completed) request?.abort();
-      job.requests.remove(request);
+      job._listeners.remove(transfer.cancel);
       _release(rescue: rescue);
     }
   }
@@ -903,7 +897,13 @@ class RipperRangeProxy {
           job,
           metadata: true,
         );
-        track.total = probe.total;
+        // Only a complete winning probe establishes the shared file length.
+        // A concurrent HEAD may have established it while this GET waited.
+        job.check();
+        track.total ??= probe.total;
+        if (track.total != probe.total) {
+          throw const HttpException('Inconsistent CDN resource length');
+        }
       }
       final total = track.total!;
       final (start, end) = parseRange(range, total);
@@ -1160,7 +1160,13 @@ class _Track {
   _Job? request;
   bool opened = false;
   // Nodes that refused the track since its last complete piece.
-  final refusedBy = <String>{};
+  final refusedBy = <Uri>{};
+  late final hasMultipleNodes =
+      {
+        for (final url in resolver.urls) url.authority,
+        for (final url in resolver.originals) url.authority,
+      }.length >
+      1;
   // File offset up to which the current request has handed bytes to the
   // player, and what it was at the last playback report.
   int written = 0;
@@ -1300,7 +1306,6 @@ class _Feed {
 }
 
 class _Job {
-  final requests = <HttpClientRequest>{};
   final children = <_Job>{};
   final _listeners = <void Function()>{};
   bool cancelled = false;
@@ -1339,9 +1344,6 @@ class _Job {
     cancelled = true;
     for (final listener in _listeners.toList()) {
       listener();
-    }
-    for (final request in requests) {
-      request.abort();
     }
     for (final child in children) {
       child.cancel();

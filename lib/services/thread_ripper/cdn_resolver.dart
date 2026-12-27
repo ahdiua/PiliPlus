@@ -275,22 +275,23 @@ class RipperAssignments {
     if (urls.length == 1) return List.filled(count, urls.first);
     final turn = _turn;
     _turn = (_turn + 1) % 4096;
-    final top = urls.map(resolver.speed).reduce(max);
+    // A sample can cross its TTL while assigning a batch. Use one snapshot
+    // for the maximum, filtering and weights so a positive maximum always
+    // leaves at least one measured route.
+    final speeds = {for (final url in urls) url: resolver.speed(url)};
+    final top = speeds.values.reduce(max);
     if (top == 0) {
       return List.generate(count, (i) => urls[(i + turn) % urls.length]);
     }
-    urls = urls
-        .where((u) => resolver.speed(u) == 0 || resolver.speed(u) >= top / 12)
-        .toList();
-    final unknown = urls.where((u) => resolver.speed(u) == 0).toList();
+    final unknown = urls.where((u) => speeds[u] == 0).toList();
     var trials = min(unknown.length * 2, count ~/ 4);
     final state = _trials[resolver] ??= _Trials();
     if (trials == 0 && unknown.isNotEmpty && count >= 2) {
       if (++state.waited >= 4) trials = 1;
     }
     if (trials > 0) state.waited = 0;
-    urls = urls.where((u) => resolver.speed(u) > 0).toList();
-    final weights = urls.map((u) => max(resolver.speed(u), top * .05)).toList();
+    urls = urls.where((u) => speeds[u]! >= top / 12).toList();
+    final weights = urls.map((u) => max(speeds[u]!, top * .05)).toList();
     final total = weights.reduce((a, b) => a + b);
     final credit = List.filled(urls.length, 0.0);
     final order = List.generate(urls.length, (i) => (i + turn) % urls.length);
