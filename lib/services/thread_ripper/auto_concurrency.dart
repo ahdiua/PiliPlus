@@ -33,8 +33,8 @@ class RipperAutoConcurrency {
     if (!_awaitingHead || bytes < 48 * 1024) return;
     _awaitingHead = false;
     final us = elapsed.inMicroseconds;
-    final slow = us >= 300000 &&
-        (byteRate == null || bytes * 4000000 / us < byteRate);
+    final slow =
+        us >= 300000 && (byteRate == null || bytes * 4000000 / us < byteRate);
     if (slow) _boostStartup();
   }
 

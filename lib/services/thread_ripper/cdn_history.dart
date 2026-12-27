@@ -16,10 +16,9 @@ class RipperCdnHistory {
     final now = _now();
     final old = _hosts.remove(host);
     if (_hosts.length >= capacity) _hosts.remove(_hosts.keys.first);
-    final entry = (old != null && now.difference(old.at) < ttl
-        ? old
-        : _Host(now))
-      ..at = now;
+    final entry =
+        (old != null && now.difference(old.at) < ttl ? old : _Host(now))
+          ..at = now;
     return _hosts[host] = entry;
   }
 

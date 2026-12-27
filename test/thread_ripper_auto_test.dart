@@ -11,7 +11,10 @@ void main() {
   for (final scenario in scenarios) {
     test('automatic concurrency matches upstream: ${scenario['name']}', () {
       var now = 5000;
-      final auto = RipperAutoConcurrency(now: () => now, adaptiveStartup: false);
+      final auto = RipperAutoConcurrency(
+        now: () => now,
+        adaptiveStartup: false,
+      );
       for (final step in scenario['steps'] as List) {
         now = step['at'];
         final args = step['args'] as List;

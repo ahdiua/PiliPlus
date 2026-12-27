@@ -181,7 +181,8 @@ class RipperRangeProxy {
     final bps = first.received * 1000 / ran;
     final eta = first.remaining * 1000 / bps;
     final left = deadline - _clock.elapsedMilliseconds;
-    final slower = _connectionBps > 0 && bps < _connectionBps * .5 && eta >= 500;
+    final slower =
+        _connectionBps > 0 && bps < _connectionBps * .5 && eta >= 500;
     first.deficits = eta - left >= 250 ? first.deficits + 1 : 0;
     return ((eta >= left && slower) || first.deficits >= 2) &&
         rescue.claimProgress();
@@ -224,7 +225,11 @@ class RipperRangeProxy {
       total += speed;
       if (meter.successful) successful++;
       if (meter.active > 0 || speed > 0 || meter.successful) {
-        nodes.add((host: entry.key, active: meter.active, bytesPerSecond: speed));
+        nodes.add((
+          host: entry.key,
+          active: meter.active,
+          bytesPerSecond: speed,
+        ));
       }
     }
     nodes.sort((a, b) => b.bytesPerSecond.compareTo(a.bytesPerSecond));
@@ -241,6 +246,7 @@ class RipperRangeProxy {
       pieceBytes: _videoPieceBytes,
     );
   }
+
   final _bans = RipperBanList();
   final _jobs = <_Job>{};
   final _client = HttpClient()
@@ -773,7 +779,9 @@ class RipperRangeProxy {
       }
       final origin = track.fallback;
       final candidates = track.resolver.pieceCandidates(
-        origin == null ? preferred : [origin, ...preferred.where((u) => u != origin)],
+        origin == null
+            ? preferred
+            : [origin, ...preferred.where((u) => u != origin)],
         pieceIndex,
         round,
       );

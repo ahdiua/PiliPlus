@@ -13,38 +13,46 @@ import 'package:PiliPlus/services/thread_ripper/range_transfer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('new resources use host hints, never old signatures, with bounded TTL', () {
-    var now = DateTime(2026);
-    final history = RipperCdnHistory(now: () => now);
-    final original = Uri.parse('https://a.bilivideo.com/next.m4s?sig=new');
-    final fast = original.replace(host: 'b.bilivideo.com');
-    final alternate = original.replace(host: 'c.bilivideo.com');
-    final pool = [original, alternate, fast];
-    List<Uri> startup() => RipperCdnResolver(
-      pool,
-      originals: [original],
-      history: history,
-    ).startupCandidates();
-    expect(startup(), pool);
-    history
-      ..success(fast.host, 65536, const Duration(milliseconds: 100), 30)
-      ..success(alternate.host, 65536, const Duration(milliseconds: 300), 150);
-    expect(startup(), [fast, alternate, original]);
-    history
-      ..failure(fast.host, 403)
-      ..failure(fast.host, 410);
-    expect(startup().first, fast);
-    history.failure(fast.host, 429);
-    expect(startup().first, alternate);
-    expect(startup().last, fast);
-    now = now.add(RipperCdnHistory.ttl);
-    expect(startup(), pool);
-    history.success(fast.host, 65536, const Duration(milliseconds: 100), 30);
-    for (var i = 0; i < RipperCdnHistory.capacity; i++) {
-      history.failure('node-$i.bilivideo.com', 500);
-    }
-    expect(startup(), pool);
-  });
+  test(
+    'new resources use host hints, never old signatures, with bounded TTL',
+    () {
+      var now = DateTime(2026);
+      final history = RipperCdnHistory(now: () => now);
+      final original = Uri.parse('https://a.bilivideo.com/next.m4s?sig=new');
+      final fast = original.replace(host: 'b.bilivideo.com');
+      final alternate = original.replace(host: 'c.bilivideo.com');
+      final pool = [original, alternate, fast];
+      List<Uri> startup() => RipperCdnResolver(
+        pool,
+        originals: [original],
+        history: history,
+      ).startupCandidates();
+      expect(startup(), pool);
+      history
+        ..success(fast.host, 65536, const Duration(milliseconds: 100), 30)
+        ..success(
+          alternate.host,
+          65536,
+          const Duration(milliseconds: 300),
+          150,
+        );
+      expect(startup(), [fast, alternate, original]);
+      history
+        ..failure(fast.host, 403)
+        ..failure(fast.host, 410);
+      expect(startup().first, fast);
+      history.failure(fast.host, 429);
+      expect(startup().first, alternate);
+      expect(startup().last, fast);
+      now = now.add(RipperCdnHistory.ttl);
+      expect(startup(), pool);
+      history.success(fast.host, 65536, const Duration(milliseconds: 100), 30);
+      for (var i = 0; i < RipperCdnHistory.capacity; i++) {
+        history.failure('node-$i.bilivideo.com', 500);
+      }
+      expect(startup(), pool);
+    },
+  );
 
   test('history keeps a signed origin in the first metadata race', () {
     final history = RipperCdnHistory();
@@ -56,7 +64,11 @@ void main() {
     for (final n in nodes) {
       history.success(n.host, 65536, const Duration(milliseconds: 100), 30);
     }
-    final resolver = RipperCdnResolver(nodes, originals: [original], history: history);
+    final resolver = RipperCdnResolver(
+      nodes,
+      originals: [original],
+      history: history,
+    );
     expect(resolver.startupCandidates().take(3), contains(original));
     expect(resolver.urls, isNot(contains(original)));
   });
@@ -1031,19 +1043,25 @@ void main() {
       await proxy.start();
     });
 
-    test('seek and subsequent pieces can fall back outside the region', () async {
-      final url = proxy.registerCandidates(
-        [endpoint('/forbidden'), endpoint('/gone')],
-        originals: [endpoint('/good')],
-      );
-      expect((await fetch(url, range: 'bytes=0-65535')).$2, source.sublist(0, 65536));
-      final (response, bytes) = await fetch(url, range: 'bytes=400000-');
-      expect(response.statusCode, 206);
-      expect(bytes, source.sublist(400000));
-      expect(paths, contains('/forbidden'));
-      expect(requests, contains(('/good', 400000, 465535)));
-      expect(refused, 0);
-    });
+    test(
+      'seek and subsequent pieces can fall back outside the region',
+      () async {
+        final url = proxy.registerCandidates(
+          [endpoint('/forbidden'), endpoint('/gone')],
+          originals: [endpoint('/good')],
+        );
+        expect(
+          (await fetch(url, range: 'bytes=0-65535')).$2,
+          source.sublist(0, 65536),
+        );
+        final (response, bytes) = await fetch(url, range: 'bytes=400000-');
+        expect(response.statusCode, 206);
+        expect(bytes, source.sublist(400000));
+        expect(paths, contains('/forbidden'));
+        expect(requests, contains(('/good', 400000, 465535)));
+        expect(refused, 0);
+      },
+    );
 
     test('a track every node refuses is reported', () async {
       final result = await fetch(register(['/forbidden', '/gone']));
@@ -1238,7 +1256,10 @@ class _Link {
   void send(HttpResponse response, List<int> body, List<Timer> timers) {
     var gone = false;
     unawaited(
-      response.done.then((_) => gone = true, onError: (Object _) => gone = true),
+      response.done.then(
+        (_) => gone = true,
+        onError: (Object _) => gone = true,
+      ),
     );
     var at = 0;
     void next() {

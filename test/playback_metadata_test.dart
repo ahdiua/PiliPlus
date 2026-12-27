@@ -33,8 +33,12 @@ void main() {
     for (final flag in ['is_drm', 'is_preview']) {
       for (final info in [
         {flag: '1'},
-        {'arc': {flag: true}},
-        {'play_view_business_info': {flag: 1}},
+        {
+          'arc': {flag: true},
+        },
+        {
+          'play_view_business_info': {flag: 1},
+        },
       ]) {
         final model = PlayUrlModel.fromJson({flag: false})
           ..includeRestrictions(info)

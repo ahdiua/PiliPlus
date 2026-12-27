@@ -59,28 +59,31 @@ class _RememberedSelector extends DirectCdnSelector {
 }
 
 void main() {
-  test('a switch supersedes the old refresh and its quality supplement', () async {
-    final loads = PlaybackLoad<(int, String)>();
-    final first = Completer<void>();
-    final second = Completer<void>();
-    final accepted = <int>[];
-    final old = loads.run((1, 'zh'), (current) async {
-      await first.future;
-      if (current()) accepted.add(1);
-    });
-    final next = loads.run((2, 'zh'), (current) async {
-      await second.future;
-      if (current()) accepted.add(2);
-    });
-    first.complete();
-    await old;
-    expect(loads.busy, isTrue);
-    await loads.run((2, 'zh'), (_) async => fail('duplicate fetch'));
-    second.complete();
-    await next;
-    expect(accepted, [2]);
-    expect(loads.busy, isFalse);
-  });
+  test(
+    'a switch supersedes the old refresh and its quality supplement',
+    () async {
+      final loads = PlaybackLoad<(int, String)>();
+      final first = Completer<void>();
+      final second = Completer<void>();
+      final accepted = <int>[];
+      final old = loads.run((1, 'zh'), (current) async {
+        await first.future;
+        if (current()) accepted.add(1);
+      });
+      final next = loads.run((2, 'zh'), (current) async {
+        await second.future;
+        if (current()) accepted.add(2);
+      });
+      first.complete();
+      await old;
+      expect(loads.busy, isTrue);
+      await loads.run((2, 'zh'), (_) async => fail('duplicate fetch'));
+      second.complete();
+      await next;
+      expect(accepted, [2]);
+      expect(loads.busy, isFalse);
+    },
+  );
 
   test('reset and close invalidate requests even for the same CID', () async {
     final loads = PlaybackLoad<int>();
@@ -143,13 +146,16 @@ void main() {
           )
           ..contentLength = end - start + 1;
         request.response.add(Uint8List.sublistView(media, start, end + 1));
-        await request.response.close().timeout(const Duration(milliseconds: 500));
+        await request.response.close().timeout(
+          const Duration(milliseconds: 500),
+        );
       } catch (_) {
         // A cancelled probe/download is expected to disconnect.
       } finally {
         active--;
       }
     }
+
     server.listen((request) {
       final pending = serve(request);
       pendingHandlers.add(pending);
@@ -365,25 +371,28 @@ void main() {
     },
   );
 
-  test('probe rotation reaches the tail and reuses the winner with fresh URLs', () async {
-    final urls = <String>[];
-    for (var i = 0; i < 7; i++) {
-      urls.add(await cdn(valid: i == 6));
-    }
-    final firstPlayer = DirectCdnSelector(userAgent: 'test');
-    expect(await firstPlayer.select(urls, urls.first), urls.first);
-    firstPlayer.clear();
-    expect(requests.keys.toSet(), {0, 1, 2, 3});
-    requests.clear();
-    final selector = DirectCdnSelector(userAgent: 'test');
-    addTearDown(selector.clear);
-    expect(await selector.select(urls, urls.first), urls.last);
-    expect(requests.keys.toSet(), {0, 4, 5, 6});
-    requests.clear();
-    final fresh = urls.map((u) => '$u?new').toList();
-    expect(await selector.select(fresh, fresh.first), fresh.last);
-    expect(requests, isEmpty);
-  });
+  test(
+    'probe rotation reaches the tail and reuses the winner with fresh URLs',
+    () async {
+      final urls = <String>[];
+      for (var i = 0; i < 7; i++) {
+        urls.add(await cdn(valid: i == 6));
+      }
+      final firstPlayer = DirectCdnSelector(userAgent: 'test');
+      expect(await firstPlayer.select(urls, urls.first), urls.first);
+      firstPlayer.clear();
+      expect(requests.keys.toSet(), {0, 1, 2, 3});
+      requests.clear();
+      final selector = DirectCdnSelector(userAgent: 'test');
+      addTearDown(selector.clear);
+      expect(await selector.select(urls, urls.first), urls.last);
+      expect(requests.keys.toSet(), {0, 4, 5, 6});
+      requests.clear();
+      final fresh = urls.map((u) => '$u?new').toList();
+      expect(await selector.select(fresh, fresh.first), fresh.last);
+      expect(requests, isEmpty);
+    },
+  );
 
   test('invalid ranges cannot replace the manual CDN', () async {
     final invalid = await cdn(valid: false);

@@ -783,10 +783,13 @@ class VideoDetailController extends GetxController
       volume: volume,
       autoFullScreenFlag: autoFullScreenFlag,
       rotate: _rotate,
-      playUrlFetchedAt: isFileSource || _manualPlayUrl ? null : _playUrlFetchedAt,
+      playUrlFetchedAt: isFileSource || _manualPlayUrl
+          ? null
+          : _playUrlFetchedAt,
       refreshPlayUrl: isFileSource || _manualPlayUrl
           ? null
-          : (position) => current() ? _refreshPlayUrl(position) : Future.value(),
+          : (position) =>
+                current() ? _refreshPlayUrl(position) : Future.value(),
     );
 
     if (!current()) return;

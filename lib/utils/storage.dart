@@ -119,7 +119,8 @@ abstract final class GStorage {
       if (settingJson[key] is! bool) settingJson.remove(key);
     }
     final threads = settingJson[SettingBoxKey.threadRipperConcurrency];
-    if (threads is! int || !Pref.threadRipperConcurrencyValues.contains(threads)) {
+    if (threads is! int ||
+        !Pref.threadRipperConcurrencyValues.contains(threads)) {
       settingJson.remove(SettingBoxKey.threadRipperConcurrency);
     }
     return Future.wait([

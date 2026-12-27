@@ -1133,7 +1133,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         _initializingPlayer = null;
       }));
     }
-    if (player == null || generation != _networkGeneration || _playerCount == 0) {
+    if (player == null ||
+        generation != _networkGeneration ||
+        _playerCount == 0) {
       return;
     }
 
