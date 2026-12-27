@@ -1,3 +1,4 @@
+import 'dart:ffi' show Abi;
 import 'dart:io' show Platform;
 
 import 'package:PiliPlus/build_config.dart';
@@ -46,18 +47,28 @@ abstract final class Update {
       // /latest returns the official release; reject unexpected preview data.
       final data = res.data as Map;
       final assets = data['assets'];
-      final apk = Platform.isAndroid && assets is List
-          ? latestArm64Apk(assets)
-          : null;
       if (data['draft'] != false ||
           data['prerelease'] != false ||
-          assets is! List ||
-          (Platform.isAndroid && apk == null)) {
+          assets is! List) {
         if (!isAuto) SmartDialog.showToast('暂无可用的正式版本');
         return;
       }
-      final isLatest = apk != null
-          ? BuildConfig.versionCode >= apk.versionCode
+      final downloads = compatibleDownloads(
+        assets,
+        platform: Platform.operatingSystem,
+        arm64Android:
+            Platform.isAndroid &&
+            (await DeviceInfoPlugin().androidInfo).supportedAbis.contains(
+              'arm64-v8a',
+            ),
+        x64: Abi.current() == Abi.windowsX64 || Abi.current() == Abi.linuxX64,
+      );
+      if (downloads == null) {
+        if (!isAuto) SmartDialog.showToast('当前正式版没有适用于此设备的安装包');
+        return;
+      }
+      final isLatest = downloads.versionCode != null
+          ? BuildConfig.versionCode >= downloads.versionCode!
           : BuildConfig.buildTime >=
                 DateTime.parse(data['published_at'] ?? data['created_at'])
                         .millisecondsSinceEpoch ~/
@@ -71,10 +82,6 @@ abstract final class Update {
           animationType: SmartAnimationType.centerFade_otherSlide,
           builder: (context) {
             final colorScheme = ColorScheme.of(context);
-            Widget downloadBtn(String text, {String? ext}) => TextButton(
-              onPressed: () => onDownload(data, ext: ext, apk: apk),
-              child: Text(text),
-            );
             return AlertDialog(
               title: const Text('🎉 发现新版本 '),
               content: SizedBox(
@@ -121,15 +128,14 @@ abstract final class Update {
                     style: TextStyle(color: colorScheme.outline),
                   ),
                 ),
-                if (Platform.isWindows) ...[
-                  downloadBtn('zip', ext: 'zip'),
-                  downloadBtn('exe', ext: 'exe'),
-                ] else if (Platform.isLinux) ...[
-                  downloadBtn('rpm', ext: 'rpm'),
-                  downloadBtn('deb', ext: 'deb'),
-                  downloadBtn('targz', ext: 'tar.gz'),
-                ] else
-                  downloadBtn('下载安装包', ext: Platform.isAndroid ? 'apk' : null),
+                for (final download in downloads.urls.entries)
+                  TextButton(
+                    onPressed: () {
+                      SmartDialog.dismiss();
+                      PageUtils.launchURL(download.value);
+                    },
+                    child: Text(download.key),
+                  ),
               ],
             );
           },
@@ -138,42 +144,6 @@ abstract final class Update {
     } catch (e) {
       if (kDebugMode) debugPrint('failed to check update: $e');
       if (!isAuto) SmartDialog.showToast('检查更新失败，请检查 GitHub 网络连接');
-    }
-  }
-
-  // 下载 fork Release 中适用于当前系统的安装包。
-  static Future<void> onDownload(
-    Map data, {
-    String? ext,
-    AndroidReleaseAsset? apk,
-  }) async {
-    SmartDialog.dismiss();
-    try {
-      void download(String plat) {
-        for (Map<String, dynamic> asset in data['assets']) {
-          final String name = asset['name'];
-          if (name.contains(plat) &&
-              (ext == null || ext.isEmpty || name.endsWith('.$ext'))) {
-            PageUtils.launchURL(asset['browser_download_url']);
-            return;
-          }
-        }
-        throw UnsupportedError('platform not found: $plat');
-      }
-
-      if (Platform.isAndroid) {
-        final androidInfo = await DeviceInfoPlugin().androidInfo;
-        if (apk != null && androidInfo.supportedAbis.contains('arm64-v8a')) {
-          PageUtils.launchURL(apk.url);
-        } else {
-          PageUtils.launchURL(Constants.latestReleaseUrl);
-        }
-      } else {
-        download(Platform.operatingSystem);
-      }
-    } catch (e) {
-      if (kDebugMode) debugPrint('download error: $e');
-      PageUtils.launchURL(Constants.latestReleaseUrl);
     }
   }
 }

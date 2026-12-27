@@ -3,6 +3,46 @@ import 'package:PiliPlus/utils/release_asset.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('only installs available for this platform and ABI are offered', () {
+    Map<String, Object> asset(String name) => {
+      'name': name,
+      'state': 'uploaded',
+      'size': 5000,
+      'browser_download_url': 'https://example.org/$name',
+    };
+    final assets = [asset('PiliPlus_android_2.2.2+555_arm64-v8a.apk')];
+    ReleaseDownloads? select(
+      String platform, {
+      bool arm64 = false,
+      bool x64 = true,
+    }) => compatibleDownloads(
+      assets,
+      platform: platform,
+      arm64Android: arm64,
+      x64: x64,
+    );
+    for (final platform in ['windows', 'linux', 'macos', 'ios', 'android']) {
+      expect(select(platform), isNull);
+    }
+    expect(select('android', arm64: true)?.versionCode, 555);
+    assets.addAll([
+      asset('PiliPlus_windows_2.2.2_x64_portable.zip'),
+      asset('PiliPlus_windows_2.2.2_x64_setup.exe')..['state'] = 'starter',
+      asset('PiliPlus_linux_2.2.2_amd64.tar.gz'),
+      asset('PiliPlus_linux_2.2.2_amd64.deb')..['size'] = 0,
+      asset('PiliPlus_linux_2.2.2_amd64.AppImage'),
+      asset('PiliPlus_linux_2.2.2_arm64.rpm'),
+      asset('PiliPlus_macos_2.2.2.dmg'),
+      asset('PiliPlus_ios_2.2.2.ipa'),
+    ]);
+    expect(select('windows')?.urls.keys, ['zip']);
+    expect(select('windows', x64: false), isNull);
+    expect(select('linux')?.urls.keys, ['tar.gz', 'AppImage']);
+    expect(select('linux', x64: false), isNull);
+    expect(select('macos')?.urls.keys, ['dmg']);
+    expect(select('ios')?.urls.keys, ['ipa']);
+  });
+
   test('CDN settings survive renames, unknown values and imports', () {
     for (final cdn in CDNService.values) {
       expect(CDNService.fromStored(cdn.name), cdn);

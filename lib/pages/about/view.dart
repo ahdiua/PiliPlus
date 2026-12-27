@@ -157,7 +157,7 @@ Commit Hash: ${BuildConfig.commitHash}''',
                   ),
                   leading: const Icon(Icons.info_outline),
                   onTap: () => PageUtils.launchURL(
-                    '${Constants.sourceCodeUrl}/commit/${BuildConfig.commitHash}',
+                    '${Constants.releaseUrl}/commit/${BuildConfig.commitHash}',
                   ),
                   onLongPress: () => Utils.copyText(BuildConfig.commitHash),
                   onSecondaryTap: PlatformUtils.isMobile
@@ -170,10 +170,10 @@ Commit Hash: ${BuildConfig.commitHash}''',
                   color: theme.colorScheme.outlineVariant,
                 ),
                 ListTile(
-                  onTap: () => PageUtils.launchURL(Constants.sourceCodeUrl),
+                  onTap: () => PageUtils.launchURL(Constants.releaseUrl),
                   leading: const Icon(Icons.code),
                   title: const Text('Source Code'),
-                  subtitle: Text(Constants.sourceCodeUrl, style: subTitleStyle),
+                  subtitle: Text(Constants.releaseUrl, style: subTitleStyle),
                 ),
                 if (Platform.isAndroid)
                   ListTile(
@@ -190,7 +190,7 @@ Commit Hash: ${BuildConfig.commitHash}''',
                   onTap: () =>
                       PageUtils.launchURL('${Constants.sourceCodeUrl}/issues'),
                   leading: const Icon(Icons.feedback_outlined),
-                  title: const Text('问题反馈'),
+                  title: const Text('上游项目问题反馈'),
                   trailing: Icon(Icons.arrow_forward, size: 16, color: outline),
                 ),
                 ListTile(

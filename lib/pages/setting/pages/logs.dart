@@ -147,7 +147,7 @@ class _LogsPageState extends State<LogsPage> {
               PopupMenuItem(
                 onTap: () =>
                     PageUtils.launchURL('${Constants.sourceCodeUrl}/issues'),
-                child: const Text('错误反馈'),
+                child: const Text('上游项目错误反馈'),
               ),
               PopupMenuItem(
                 onTap: clearLogs,
