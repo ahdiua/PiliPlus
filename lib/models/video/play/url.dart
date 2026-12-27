@@ -59,12 +59,14 @@ class PlayUrlModel {
   bool isDrm = false;
   bool isPreview = false;
 
+  static bool hasDrm(Map data) => _flag(data['is_drm']);
+
   // OGV and course responses can put the flags outside video_info. A
   // fallback response must never clear a restriction on the first response.
   void includeRestrictions(Map data) {
     for (final info in [data, data['arc'], data['play_view_business_info']]) {
       if (info is! Map) continue;
-      isDrm = isDrm || _flag(info['is_drm']);
+      isDrm = isDrm || hasDrm(info);
       isPreview = isPreview || _flag(info['is_preview']);
     }
   }
@@ -122,6 +124,7 @@ class PlayUrlModel {
     language = json['language'] == null
         ? null
         : Language.fromJson(json['language']);
+    isPreview = acceptDesc?.contains('试看') ?? false;
     includeRestrictions(json);
     // debug
     // final clipInfoList = [

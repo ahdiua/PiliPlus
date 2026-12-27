@@ -144,12 +144,18 @@ List<SettingsModel> get videoSettings => [
     defaultVal: true,
   ),
   SwitchModel(
-    title: '音频不跟随 CDN 设置',
-    subtitle: '直接采用备用 URL，可解决部分视频无声',
+    title: '直连时音频不跟随 CDN 设置',
+    subtitle: '直连时音频采用备用 URL。BTR 加速时音视频仍共享连接和节点调度',
     leading: const Icon(MdiIcons.musicNotePlus),
     setKey: SettingBoxKey.disableAudioCDN,
     defaultVal: false,
-    onChanged: (value) => VideoUtils.disableAudioCDN = value,
+    onChanged: (value) {
+      VideoUtils.disableAudioCDN = value;
+      final player = PlPlayerController.instance;
+      if (player != null && !player.usingBtr) {
+        player.reloadNetworkSettings().ignore();
+      }
+    },
   ),
   NormalModel(
     title: '默认画质',

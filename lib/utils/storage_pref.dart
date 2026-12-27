@@ -305,7 +305,9 @@ abstract final class Pref {
       SettingBoxKey.threadRipperConcurrency,
       defaultValue: 8,
     );
-    return threadRipperConcurrencyValues.contains(value) ? value as int : 8;
+    return value is int && threadRipperConcurrencyValues.contains(value)
+        ? value
+        : 8;
   }
 
   static String get banWordForRecommend =>

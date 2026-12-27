@@ -51,6 +51,7 @@ import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
+import 'package:PiliPlus/services/thread_ripper/playback_load.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
@@ -136,6 +137,8 @@ class VideoDetailController extends GetxController
   double get uiScale => plPlayerController.uiScale;
 
   late VideoItem firstVideo;
+  AudioItem? _selectedAudio;
+  bool _manualPlayUrl = false;
   String? videoUrl;
   String? audioUrl;
   Duration? defaultST;
@@ -704,15 +707,14 @@ class VideoDetailController extends GetxController
       ..buffered.value = 0;
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
-    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+    _manualPlayUrl = false;
 
     /// 根据currentAudioQa 重新设置audioUrl
     if (currentAudioQa != null) {
-      final firstAudio = data.dash!.audio!.firstWhere(
+      _selectedAudio = data.dash!.audio!.firstWhere(
         (i) => i.id == currentAudioQa!.code,
         orElse: () => data.dash!.audio!.first,
       );
-      audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
 
     playerInit();
@@ -735,23 +737,31 @@ class VideoDetailController extends GetxController
     bool? autoplay,
     bool autoFullScreenFlag = false,
   }) async {
+    if (isClosed || PlPlayerController.playOwner?.tag != heroTag) return;
+    final sourceId = (bvid, cid.value, epId);
+    bool current() =>
+        !isClosed &&
+        PlPlayerController.playOwner?.tag == heroTag &&
+        (bvid, cid.value, epId) == sourceId;
     Duration? seek = defaultST ?? playedTime;
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
-    final dash = isFileSource ? null : data.dash;
+    // An old preference can produce a different URL for exactly the same
+    // track. Only an explicit edit should prevent re-selecting its CDN.
+    final dash = isFileSource || _manualPlayUrl ? null : data.dash;
+    final audioItem = dash == null ? null : _selectedAudio;
+    if (dash != null) {
+      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+      audioUrl = audioItem == null
+          ? ''
+          : VideoUtils.getCdnUrl(audioItem.playUrls, isAudio: true);
+    }
     final acceleratedDash =
         dash != null &&
         data.canAccelerate(
           isUgc: isUgc,
           episodesEnabled: Pref.threadRipperEpisodeEnabled,
-        ) &&
-        videoUrl == VideoUtils.getCdnUrl(firstVideo.playUrls);
-    final audioItem = dash?.audio
-        ?.where(
-          (item) =>
-              audioUrl == VideoUtils.getCdnUrl(item.playUrls, isAudio: true),
-        )
-        .firstOrNull;
+        );
     await plPlayerController.setDataSource(
       isFileSource
           ? FileSource(
@@ -789,21 +799,23 @@ class VideoDetailController extends GetxController
       pgcType: isUgc ? null : pgcType,
       videoType: videoType,
       onInit: () {
-        if (!isClosed) videoState.value = true;
+        if (current()) videoState.value = true;
       },
       restoreSubtitles: () {
-        if (!isClosed) setSubtitle(vttSubtitlesIndex.value);
+        if (current()) setSubtitle(vttSubtitlesIndex.value);
       },
       width: firstVideo.width,
       height: firstVideo.height,
       volume: volume,
       autoFullScreenFlag: autoFullScreenFlag,
       rotate: _rotate,
-      playUrlFetchedAt: isFileSource ? null : _playUrlFetchedAt,
-      refreshPlayUrl: isFileSource ? null : _refreshPlayUrl,
+      playUrlFetchedAt: isFileSource || _manualPlayUrl ? null : _playUrlFetchedAt,
+      refreshPlayUrl: isFileSource || _manualPlayUrl
+          ? null
+          : (position) => current() ? _refreshPlayUrl(position) : Future.value(),
     );
 
-    if (isClosed) return;
+    if (!current()) return;
 
     if (plPlayerController.enableBlock) {
       initSkip();
@@ -822,7 +834,7 @@ class VideoDetailController extends GetxController
     defaultST = null;
   }
 
-  // When the playurls in [data] were fetched; null for ones typed in.
+  // The API fetch time survives a temporary manual URL override.
   DateTime? _playUrlFetchedAt;
 
   // The player calls this once the playurls have expired: 重载视频 at the
@@ -833,7 +845,8 @@ class VideoDetailController extends GetxController
     return queryVideoUrl(fromReset: true);
   }
 
-  bool isQuerying = false;
+  final _playUrls = PlaybackLoad<(String, int, int?, int?, String?)>();
+  bool get isQuerying => _playUrls.busy;
 
   final languages = Rxn<List<LanguageItem>>();
   final currLang = Rxn<String>();
@@ -861,7 +874,7 @@ class VideoDetailController extends GetxController
     );
   }
 
-  Future<void> _supplementVideoQualities() async {
+  Future<void> _supplementVideoQualities(PlayUrlModel data) async {
     final quality = data.missingVideoQualityBelowHighest;
     if (quality == -1) return;
     final result = await _getVideoUrl(quality);
@@ -883,24 +896,26 @@ class VideoDetailController extends GetxController
     if (isFileSource) {
       return initPlayerIfNeeded(autoFullScreenFlag);
     }
-    if (isQuerying) {
-      return;
-    }
-    isQuerying = true;
-    try {
-      await _queryVideoUrl(fromReset, autoFullScreenFlag);
-    } finally {
-      isQuerying = false;
-    }
+    if (isClosed) return;
+    final key = (bvid, cid.value, epId, seasonId, currLang.value);
+    return _playUrls.run(
+      key,
+      (current) => _queryVideoUrl(fromReset, autoFullScreenFlag, current),
+    );
   }
 
   @pragma('vm:prefer-inline')
-  Future<void> _queryVideoUrl(bool fromReset, bool autoFullScreenFlag) async {
+  Future<void> _queryVideoUrl(
+    bool fromReset,
+    bool autoFullScreenFlag,
+    bool Function() current,
+  ) async {
     if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
     if (PlatformUtils.isMobile || Platform.isLinux) {
       final isWiFi = await ConnectivityUtils.isWiFi;
+      if (!current()) return;
       if (plPlayerController.cacheVideoQa == null) {
         plPlayerController
           ..cacheVideoQa = isWiFi
@@ -914,11 +929,18 @@ class VideoDetailController extends GetxController
     }
 
     final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
+    if (!current()) return;
 
     if (result case Success(:final response)) {
+      final fetchedAt = DateTime.now();
+      // Supplement a private result, never the controller's current episode.
+      if (response.dash != null) await _supplementVideoQualities(response);
+      if (!current()) return;
       data = response;
-      _playUrlFetchedAt = DateTime.now();
-      if (data.dash != null) await _supplementVideoQualities();
+      _playUrlFetchedAt = fetchedAt;
+      _manualPlayUrl = false;
+      _selectedAudio = null;
+      currentAudioQa = null;
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -1029,6 +1051,7 @@ class VideoDetailController extends GetxController
         );
         audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
+        _selectedAudio = firstAudio;
       } else {
         audioUrl = '';
       }
@@ -1311,6 +1334,7 @@ class VideoDetailController extends GetxController
 
   @override
   void onClose() {
+    _playUrls.invalidate();
     cid.close();
     if (isFileSource) {
       cacheLocalProgress();
@@ -1328,6 +1352,10 @@ class VideoDetailController extends GetxController
   }
 
   void onReset({bool isStein = false}) {
+    _playUrls.invalidate();
+    if (PlPlayerController.playOwner?.tag == heroTag) {
+      plPlayerController.cancelSourceLoad();
+    }
     if (isFileSource) {
       cacheLocalProgress();
     }
@@ -1335,6 +1363,9 @@ class VideoDetailController extends GetxController
     playedTime = null;
     defaultST = null;
     _playUrlFetchedAt = null;
+    _manualPlayUrl = false;
+    _selectedAudio = null;
+    currentAudioQa = null;
     videoUrl = null;
     audioUrl = null;
 
@@ -1629,9 +1660,10 @@ class VideoDetailController extends GetxController
           TextButton(
             onPressed: () {
               Get.back();
+              _playUrls.invalidate();
               this.videoUrl = videoUrl;
               this.audioUrl = audioUrl;
-              _playUrlFetchedAt = null;
+              _manualPlayUrl = true;
               playerInit();
             },
             child: const Text('确定'),

@@ -307,7 +307,8 @@ abstract final class VideoHttp {
                     progress['current_watch_progress'] ??
                     progress['current_progress'];
               }
-            } else if (result['arc']?['is_drm'] == true) {
+            } else if (result['arc'] is Map &&
+                PlayUrlModel.hasDrm(result['arc'])) {
               final retry = await videoUrl(
                 avid: avid,
                 bvid: bvid,

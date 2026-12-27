@@ -81,6 +81,7 @@ typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Player? _videoPlayerController;
+  Future<Player?>? _initializingPlayer;
   VideoController? _videoController;
 
   static PlPlayerController? _instance;
@@ -702,6 +703,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   bool _processing = false;
   bool get processing => _processing;
 
+  // An episode switch can spend time fetching its own play URLs before
+  // setDataSource runs. Invalidate the previous open and callbacks now.
+  void cancelSourceLoad() {
+    _networkGeneration++;
+    _networkSettingsGeneration++;
+    _processing = false;
+    dataStatus.value = .none;
+    _networkReloadState = null;
+    _restoreSubtitles = null;
+    _refreshPlayUrl = null;
+    _playUrlFetchedAt = null;
+    _playUrlRefused = false;
+    _refreshingPlayUrl = null;
+    _networkSession.cancel();
+  }
+
   // offline
   bool get isFileSource => dataSource is FileSource;
 
@@ -738,6 +755,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     Future<void> Function(Duration position)? refreshPlayUrl,
   }) async {
     final generation = ++_networkSettingsGeneration;
+    _networkGeneration++;
     try {
       _processing = true;
       _networkReloadState = null;
@@ -753,7 +771,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _playUrlFetchedAt = isLive ? null : playUrlFetchedAt;
       _refreshPlayUrl = refreshPlayUrl;
       _playUrlRefused = false;
-      _refreshingPlayUrl = false;
+      _refreshingPlayUrl = null;
       // 初始化数据加载状态
       dataStatus.value = DataStatus.loading;
       // 初始化全屏方向
@@ -827,6 +845,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   RipperStats? get btrStats => _networkSession.stats;
+  bool get usingBtr => _networkSession.usingBtr;
 
   late final _networkSession = PlaybackNetworkSession(
     userAgent: BrowserUa.pc,
@@ -837,6 +856,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   ({bool playing, Duration position})? _networkReloadState;
   VoidCallback? _restoreSubtitles;
   bool _networkRestarting = false;
+  int _seekGeneration = 0;
   Volume? _sourceVolume;
   int? _sourceRotate;
 
@@ -850,7 +870,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   DateTime? _playUrlFetchedAt;
   Future<void> Function(Duration position)? _refreshPlayUrl;
   bool _playUrlRefused = false;
-  bool _refreshingPlayUrl = false;
+  Object? _refreshingPlayUrl;
 
   /// Fetches new playurls and reopens at [position] when the current ones
   /// have expired or the CDN refused them. Returns whether a refresh is
@@ -863,15 +883,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final fetchedAt = _playUrlFetchedAt;
     final refresh = _refreshPlayUrl;
     if (fetchedAt == null || refresh == null) return false;
-    if (_refreshingPlayUrl) return true;
+    if (_refreshingPlayUrl != null) return true;
     if (!_playUrlRefused &&
         DateTime.now().difference(fetchedAt) < _playUrlLifetime) {
       return false;
     }
-    _refreshingPlayUrl = true;
+    final token = _refreshingPlayUrl = Object();
     if (pause) _videoPlayerController?.pause();
     SmartDialog.showToast('播放地址已过期，正在刷新');
-    refresh(position).whenComplete(() => _refreshingPlayUrl = false).ignore();
+    refresh(position).whenComplete(() {
+      if (identical(token, _refreshingPlayUrl)) _refreshingPlayUrl = null;
+    }).ignore();
     return true;
   }
 
@@ -909,7 +931,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// Reopen at the current position after a network setting changes.
   Future<void> reloadNetworkSettings() async {
-    if (_playerCount == 0 || isLive) return;
+    if (_playerCount == 0 || isLive || dataStatus.value == .none) return;
     if (!_processing && _videoPlayerController == null) return;
     final source = dataSource;
     if (source is! NetworkSource) return;
@@ -1067,8 +1089,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     player.setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl);
 
-    _startListeners(player);
+    return player;
+  }
 
+  Future<Player?> _preparePlayer() async {
+    final player = await _initPlayer();
+    if (_playerCount == 0) {
+      _videoController = null;
+      await player.dispose();
+      return null;
+    }
+    _videoPlayerController = player;
+    _startListeners(player);
+    if (isAnim && superResolutionType.value != .disable) {
+      await setShader(null, player);
+    }
     return player;
   }
 
@@ -1087,21 +1122,17 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _heartDuration = 0;
     danmakuController?.clear();
 
+    // Share the native player and shader initialization across overlapping
+    // opens. Only the latest owner may call resolve(), which cancels the
+    // current proxy even before its first await.
     var player = _videoPlayerController;
-
-    if (player == null) {
-      player = await _initPlayer();
-      if (_playerCount == 0) {
-        _removeListeners();
-        player.dispose();
-        player = null;
-        _videoController = null;
-        return;
-      }
-      _videoPlayerController = player;
-      if (isAnim && superResolutionType.value != .disable) {
-        await setShader();
-      }
+    if (player == null || _initializingPlayer != null) {
+      player = await (_initializingPlayer ??= _preparePlayer().whenComplete(() {
+        _initializingPlayer = null;
+      }));
+    }
+    if (player == null || generation != _networkGeneration || _playerCount == 0) {
+      return;
     }
 
     final Map<String, String> extras = {
@@ -1426,12 +1457,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _heartDuration = position.inSeconds;
 
     danmakuController?.clear();
+    final source = _networkGeneration;
+    final seek = ++_seekGeneration;
     _networkRestarting = true;
     try {
       await _videoPlayerController?.seek(position);
       _updateIOSPip(position);
     } catch (e) {
       if (kDebugMode) debugPrint('seek failed: $e');
+    } finally {
+      // An in-cache seek or a failed seek may not emit buffering(false).
+      if (source == _networkGeneration &&
+          seek == _seekGeneration &&
+          !isBuffering.value) {
+        _networkRestarting = false;
+        _reportPlayback();
+      }
     }
   }
 

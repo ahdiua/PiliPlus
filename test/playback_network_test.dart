@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:PiliPlus/services/thread_ripper/direct_cdn_selector.dart';
 import 'package:PiliPlus/services/thread_ripper/playback_buffer.dart';
+import 'package:PiliPlus/services/thread_ripper/playback_load.dart';
 import 'package:PiliPlus/services/thread_ripper/playback_network_session.dart';
 import 'package:PiliPlus/services/thread_ripper/range_proxy.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,6 +59,58 @@ class _RememberedSelector extends DirectCdnSelector {
 }
 
 void main() {
+  test('a switch supersedes the old refresh and its quality supplement', () async {
+    final loads = PlaybackLoad<(int, String)>();
+    final first = Completer<void>();
+    final second = Completer<void>();
+    final accepted = <int>[];
+    final old = loads.run((1, 'zh'), (current) async {
+      await first.future;
+      if (current()) accepted.add(1);
+    });
+    final next = loads.run((2, 'zh'), (current) async {
+      await second.future;
+      if (current()) accepted.add(2);
+    });
+    first.complete();
+    await old;
+    expect(loads.busy, isTrue);
+    await loads.run((2, 'zh'), (_) async => fail('duplicate fetch'));
+    second.complete();
+    await next;
+    expect(accepted, [2]);
+    expect(loads.busy, isFalse);
+  });
+
+  test('reset and close invalidate requests even for the same CID', () async {
+    final loads = PlaybackLoad<int>();
+    final release = Completer<void>();
+    final old = loads.run(1, (current) async {
+      await release.future;
+      expect(current(), isFalse);
+    });
+    loads.invalidate();
+    expect(loads.busy, isFalse);
+    await loads.run(1, (current) async {
+      release.complete();
+      await old;
+      expect(current(), isTrue);
+      loads.invalidate();
+      expect(current(), isFalse);
+    });
+    expect(loads.busy, isFalse);
+  });
+
+  test('a failed load leaves the same selection retryable', () async {
+    final loads = PlaybackLoad<String>();
+    await expectLater(
+      loads.run('a', (_) async => throw StateError('failed')),
+      throwsStateError,
+    );
+    expect(loads.busy, isFalse);
+    await loads.run('a', (current) async => expect(current(), isTrue));
+  });
+
   final media = Uint8List.fromList(
     List.generate(3 * 1024 * 1024, (i) => i % 251),
   );

@@ -398,7 +398,7 @@ class HeaderControlState extends State<HeaderControl>
                     dense: true,
                     title: const Text('BTR 多线程加速', style: titleStyle),
                     leading: const Icon(Icons.bolt_outlined, size: 20),
-                    subtitle: const Text('并发多个 CDN，关闭恢复原来的单 CDN 设置'),
+                    subtitle: const Text('使用多个 CDN，关闭后恢复已保存的直连设置'),
                     trailing: Switch(
                       value: Pref.threadRipperEnabled,
                       onChanged: (value) async {
@@ -417,11 +417,9 @@ class HeaderControlState extends State<HeaderControl>
                     title: const Text('CDN 设置', style: titleStyle),
                     leading: const Icon(MdiIcons.cloudPlusOutline, size: 20),
                     subtitle: Text(
-                      Pref.threadRipperEnabled
-                          ? 'BTR 自动调度中；已保存的单 CDN：${VideoUtils.cdnService.desc}'
-                          : Pref.directCdnAuto
-                          ? '直连自动优选；已保存的单 CDN：${VideoUtils.cdnService.desc}'
-                          : '当前：${VideoUtils.cdnService.desc}，无法播放请切换',
+                      plPlayerController.usingBtr
+                          ? '当前使用 BTR，已保存的单 CDN 为 ${VideoUtils.cdnService.desc}'
+                          : '当前直连，已保存的单 CDN 为 ${VideoUtils.cdnService.desc}',
                       style: subTitleStyle,
                     ),
                     onTap: () async {
